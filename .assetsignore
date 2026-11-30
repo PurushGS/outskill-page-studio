@@ -8,7 +8,8 @@ node_modules
 apps/worker
 tests
 scripts
-wrangler.jsonc
+wrangler*.jsonc
+worker-configuration.d.ts
 package.json
 package-lock.json
 *.md
@@ -17,3 +18,6 @@ package-lock.json
 .studio-token
 .studio-link
 .github
+
+.npmrc
+output

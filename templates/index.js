@@ -2,11 +2,13 @@
 import aiShortsHindi from './ai-shorts-hindi/page.json' with { type: 'json' };
 import guidePage from './guide-page/page.json' with { type: 'json' };
 import outskillAiResources from './outskill-ai-resources/page.json' with { type: 'json' };
+import stayingAheadGuide from './staying-ahead-guide/page.json' with { type: 'json' };
 import workflowLibrary from './workflow-library/page.json' with { type: 'json' };
 
 export const templates = {
   'ai-shorts-hindi': aiShortsHindi,
   'guide-page': guidePage,
   'outskill-ai-resources': outskillAiResources,
+  'staying-ahead-guide': stayingAheadGuide,
   'workflow-library': workflowLibrary,
 };

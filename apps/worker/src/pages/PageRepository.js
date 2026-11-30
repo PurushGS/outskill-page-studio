@@ -15,9 +15,11 @@ export class PageRepository {
    * @param {KVNamespace} kv
    * @param {Record<string, object>} bundledTemplates
    */
-  constructor(kv, bundledTemplates) {
+  constructor(kv, bundledTemplates, brand = 'outskill') {
     this.kv = kv;
-    this.bundled = bundledTemplates;
+    this.brand = brand;
+    this.prefix = brand === 'outskill' ? 'page:' : `brand:${brand}:page:`;
+    this.bundled = Object.fromEntries(Object.entries(bundledTemplates).filter(([, page]) => (page.brand || 'outskill') === brand));
   }
 
   /** A renamed page is found by its old link too: the old entry only points to the new one. */
@@ -56,7 +58,7 @@ export class PageRepository {
   }
 
   async save(page) {
-    await this.kv.put(this.#key(page.slug), JSON.stringify(page), { metadata: summarize(page) });
+    await this.kv.put(this.#key(page.slug), JSON.stringify({ ...page, brand: this.brand }), { metadata: summarize(page) });
   }
 
   /** @returns {Promise<Array<{ slug, source: 'studio'|'template', format, campaignName, campaignId, formUrl, unpublished }>>} */
@@ -64,9 +66,9 @@ export class PageRepository {
     const all = new Map(Object.values(this.bundled).map((page) => [page.slug, { ...summarize(page), source: 'template' }]));
     let cursor;
     do {
-      const batch = await this.kv.list({ prefix: 'page:', cursor });
+      const batch = await this.kv.list({ prefix: this.prefix, cursor });
       for (const { name, metadata } of batch.keys) {
-        const slug = name.slice('page:'.length);
+        const slug = name.slice(this.prefix.length);
         if (!metadata?.movedTo) all.set(slug, { slug, ...metadata, source: 'studio' });
       }
       cursor = batch.list_complete ? undefined : batch.cursor;
@@ -75,7 +77,7 @@ export class PageRepository {
   }
 
   #key(slug) {
-    return `page:${slug}`;
+    return `${this.prefix}${slug}`;
   }
 }
 

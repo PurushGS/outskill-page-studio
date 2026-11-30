@@ -1,3 +1,4 @@
+import { BRANDS, findBrand } from '../../../packages/brands/src/brands.js';
 import { createDefaultRegistry, IconLibrary, PageRenderer, PageValidator } from '../../../packages/page-kit/src/index.js';
 import { templates } from '../../../templates/index.js';
 import { Router } from './http/Router.js';
@@ -16,11 +17,27 @@ import { PdfStore } from './files/PdfStore.js';
  * Composition root: the only place that knows how the pieces are wired.
  * Everything else receives its collaborators through its constructor.
  */
+/** Resolve the brand on every request. Public hosts cannot override their brand with a header. */
 export function createApp(env) {
+  const brands = BRANDS.map((brand) => ({ ...brand, baseUrl: brand.id === 'outskill'
+    ? env.PUBLIC_BASE_URL || brand.baseUrl : env.STAYING_AHEAD_BASE_URL || brand.baseUrl }));
+  return { async handle(request) {
+    const url = new URL(request.url);
+    const publicBrand = brands.find((brand) => new URL(brand.baseUrl).host === url.host);
+    const brand = publicBrand || brands.find((entry) => entry.id === (request.headers.get('X-Studio-Brand') || env.DEFAULT_BRAND || 'outskill'));
+    if (!brand) return json({ error: 'Unknown brand' }, 400);
+    const scopedEnv = { ...env, BRAND: brand.id,
+      PUBLIC_BASE_URL: brand.id === 'outskill' ? env.PUBLIC_BASE_URL : brand.baseUrl,
+      BRANDS: brands };
+    return createScopedApp(scopedEnv).handle(request);
+  } };
+}
+
+function createScopedApp(env) {
   const basePath = publicBasePath(env);
   const registry = createDefaultRegistry();
   const auth = new StudioAuth(env.STUDIO_TOKEN);
-  const pages = new PageRepository(env.PAGES, templates);
+  const pages = new PageRepository(env.PAGES, templates, env.BRAND);
 
   const pageController = new PageController({
     pages,
@@ -30,9 +47,9 @@ export function createApp(env) {
     auth,
   });
   const forms = new FormsApiClient({ baseUrl: env.FORM_API_URL, token: env.FORMS_API_TOKEN });
-  const leadService = new LeadService({ api: forms, pages, publicBaseUrl: env.PUBLIC_BASE_URL });
+  const leadService = new LeadService({ api: forms, pages, publicBaseUrl: env.PUBLIC_BASE_URL, brand: findBrand(env.BRAND) });
   const leadController = new LeadController({ leadService });
-  const fileController = new FileController({ files: new PdfStore(env.FILES), pages, auth, basePath });
+  const fileController = new FileController({ files: new PdfStore(env.FILES, { brand: env.BRAND }), pages, auth, basePath });
 
   const router = new Router()
     .get('/studio', (request) => env.ASSETS.fetch(new URL('/apps/studio/', request.url)))
@@ -43,7 +60,7 @@ export function createApp(env) {
     .post('/api/pages/:slug/rename', pageController.rename)
     .post('/api/pages/:slug/unpublish', pageController.unpublish)
     .get('/api/templates/:slug', pageController.template)
-    .get('/api/config', (request) => json({ publicBaseUrl: publicBaseUrl(env, request) }))
+    .get('/api/config', (request) => json({ publicBaseUrl: publicBaseUrl(env, request), brands: [...env.BRANDS].sort((a, b) => Number(b.id === env.DEFAULT_BRAND) - Number(a.id === env.DEFAULT_BRAND)), defaultBrand: env.DEFAULT_BRAND || 'outskill' }))
     .get('/api/forms/:formId/questionflow', leadController.questionFlow)
     .post('/api/leads', leadController.create)
     .post('/api/leads/response', leadController.saveResponse)

@@ -1,6 +1,7 @@
 /** Talks to the Worker. The studio token is kept in this browser only. */
 export class StudioApi {
   static TOKEN_KEY = 'studio.token';
+  brand = 'outskill';
 
   get token() {
     try {
@@ -84,6 +85,7 @@ export class StudioApi {
     const response = await fetch(path, {
       method,
       headers: {
+        'X-Studio-Brand': this.brand,
         'Content-Type': isFile ? 'application/pdf' : 'application/json',
         Authorization: `Bearer ${this.sessionToken || this.token}`,
       },

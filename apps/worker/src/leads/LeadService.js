@@ -34,8 +34,9 @@ export class LeadService {
    * @param {LeadValidator} [deps.validator]
    * @param {string} [deps.publicBaseUrl]  where pages are shared (PUBLIC_BASE_URL); else the request's own address
    */
-  constructor({ api, pages, newId = () => crypto.randomUUID(), validator = new LeadValidator(), publicBaseUrl = '' }) {
+  constructor({ api, pages, newId = () => crypto.randomUUID(), validator = new LeadValidator(), publicBaseUrl = '', brand = { id: 'outskill', eventName: APPLICATION_EVENT } }) {
     this.api = api;
+    this.brand = brand;
     this.pages = pages;
     this.newId = newId;
     this.validator = validator;
@@ -114,6 +115,7 @@ export class LeadService {
     const pdf = page.integrations?.emailPdf;
     const firstResource = (page.integrations?.resources || []).find((r) => r.url);
     const eventData = {
+      ...(this.brand.id === 'staying-ahead' ? { brand: this.brand.id, domain: new URL(base).hostname } : {}),
       // The emailed PDF's short link: it always opens the page's current PDF.
       resource_url: pdf?.key ? `${base}/r/${page.slug}` : firstResource?.url || '',
       resource_name: pdf?.name || firstResource?.label || '',
@@ -127,7 +129,7 @@ export class LeadService {
       whatsapp_url: realLink(page.integrations?.whatsappCommunityUrl),
       ...this.#utm(body.attribution, page.slug),
     };
-    return { url: this.api.webengageUrl, eventName: APPLICATION_EVENT, eventData };
+    return { url: this.api.webengageUrl, eventName: this.brand.eventName, eventData };
   }
 
   /**
@@ -138,10 +140,10 @@ export class LeadService {
    */
   async notify(slug, body) {
     await this.#livePage(slug);
-    if (body.eventName !== APPLICATION_EVENT) throw new HttpError(400, `Only the "${APPLICATION_EVENT}" event is accepted`);
+    if (body.eventName !== this.brand.eventName) throw new HttpError(400, `Only the "${this.brand.eventName}" event is accepted`);
     if (!UUID.test(String(body.distinct_id || ''))) throw new HttpError(400, 'distinct_id must be the leadUUID');
     if (!body.eventData || typeof body.eventData !== 'object' || JSON.stringify(body.eventData).length > EVENT_DATA_MAX) throw new HttpError(400, 'eventData must be an object of at most 10 KB');
-    const event = { eventName: body.eventName, distinct_id: body.distinct_id, email: body.email, eventTime: validTime(body.eventTime), eventData: body.eventData };
+    const event = { eventName: body.eventName, distinct_id: body.distinct_id, email: body.email, eventTime: validTime(body.eventTime), eventData: { ...body.eventData, ...(this.brand.id === 'staying-ahead' ? { brand: this.brand.id, domain: new URL(this.publicBaseUrl).hostname } : {}) } };
     for (let attempt = 1; ; attempt++) {
       try {
         await this.api.webengageEvent(event);

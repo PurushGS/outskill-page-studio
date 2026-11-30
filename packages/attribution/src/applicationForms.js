@@ -24,19 +24,39 @@ export const APPLICATION_FORMS = Object.freeze([
   { channel: 'Instagram IPs', region: 'INTL', formId: 24786 },
 ]);
 
-/** "https://applications.growthschool.io/1426/24774" */
-export function formUrlFor(formId) {
-  return `${FORM_HOST}/${PROGRAM_ID}/${formId}`;
+const STAYING_AHEAD_FORMS = Object.freeze([
+  Object.freeze({ channel: 'Staying Ahead', formId: 18707 }),
+]);
+
+/** Brand-scoped choices; no region is assumed for the shared Staying Ahead form. */
+export function applicationFormsFor(brand = 'outskill') {
+  if (brand === 'staying-ahead') return STAYING_AHEAD_FORMS;
+  return brand === 'outskill' ? APPLICATION_FORMS : [];
+}
+
+function programIdFor(brand) {
+  if (brand === 'staying-ahead') return 3472;
+  if (brand === 'outskill') return PROGRAM_ID;
+  throw new Error(`Unknown application form brand: ${brand}`);
+}
+
+export function defaultFormUrlFor(brand = 'outskill') {
+  return brand === 'staying-ahead' ? formUrlFor(18707, brand) : '';
+}
+
+/** Build a form URL using the selected brand's program. */
+export function formUrlFor(formId, brand = 'outskill') {
+  return `${FORM_HOST}/${programIdFor(brand)}/${formId}`;
 }
 
 /** The list entry a Form URL points at (same program and form), or null for any other link. */
-export function findApplicationForm(formUrl) {
+export function findApplicationForm(formUrl, brand = 'outskill') {
   const ids = parseFormUrl(formUrl);
-  if (!ids || ids.programId !== PROGRAM_ID) return null;
-  return APPLICATION_FORMS.find((form) => form.formId === ids.formId) ?? null;
+  if (!ids || ids.programId !== programIdFor(brand)) return null;
+  return applicationFormsFor(brand).find((form) => form.formId === ids.formId) ?? null;
 }
 
 /** "YouTube · IND (24774)" */
 export function formLabel(form) {
-  return `${form.channel} · ${form.region} (${form.formId})`;
+  return `${form.channel}${form.region ? ` · ${form.region}` : ''} (${form.formId})`;
 }

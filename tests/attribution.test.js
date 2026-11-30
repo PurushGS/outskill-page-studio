@@ -77,3 +77,16 @@ test('the studio form list: links are built from the program and form ID, and fo
   assert.equal(findApplicationForm('https://applications.growthschool.io/1426/99999'), null);
   assert.equal(findApplicationForm(''), null);
 });
+
+test('Staying Ahead has its own program, picker and new-page default', async () => {
+  const { applicationFormsFor, defaultFormUrlFor, formUrlFor, findApplicationForm, formLabel } = await import('../packages/attribution/src/applicationForms.js');
+  const url = 'https://applications.growthschool.io/3472/18707';
+  assert.equal(defaultFormUrlFor('staying-ahead'), url);
+  assert.equal(defaultFormUrlFor('outskill'), '');
+  assert.equal(formUrlFor(18707, 'staying-ahead'), url);
+  assert.equal(applicationFormsFor('staying-ahead').length, 1);
+  assert.equal(formLabel(findApplicationForm(url, 'staying-ahead')), 'Staying Ahead (18707)');
+  assert.equal(findApplicationForm(url), null);
+  assert.equal(findApplicationForm(formUrlFor(24774), 'staying-ahead'), null);
+  assert.equal(applicationFormsFor('outskill').length, 12);
+});

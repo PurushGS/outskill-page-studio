@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Isolated rollout: never deploys to the existing Outskill Worker or storage.
+  "name": "staying-ahead-page-studio",
+  "main": "apps/worker/src/index.js",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+  "assets": { "directory": ".", "binding": "ASSETS", "run_worker_first": ["/apps/*", "/templates/*"] },
+  "kv_namespaces": [{ "binding": "PAGES", "id": "c95271aaf0fe44888ddefc2daa1986e8" }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "staying-ahead-page-files" }],
+  "vars": {
+    "DEFAULT_BRAND": "staying-ahead",
+    "PUBLIC_BASE_URL": "https://outskill.live",
+    "STAYING_AHEAD_BASE_URL": "https://stayingahead.live"
+  },
+  // Route the existing proxied domain through the Worker without replacing DNS records.
+  "routes": [{ "pattern": "stayingahead.live/*", "zone_name": "stayingahead.live" }],
+  "workers_dev": true
+}

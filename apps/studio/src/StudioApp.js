@@ -1,3 +1,5 @@
+import { defaultFormUrlFor } from '../../../packages/attribution/src/applicationForms.js';
+import { BRANDS } from '../../../packages/brands/src/brands.js';
 import { el, debounce } from './dom.js';
 import { FORMATS, findFormat } from '../../../packages/attribution/src/formats.js';
 import { slugify } from '../../../packages/attribution/src/attribution.js';
@@ -25,11 +27,13 @@ export class StudioApp {
    * @param {IconLibrary} deps.icons
    * @param {string} deps.publicBaseUrl  where pages are shared, e.g. https://outskill.com/resources
    */
-  constructor({ root, store, api, renderer, registry, icons, publicBaseUrl }) {
+  constructor({ root, store, api, renderer, registry, icons, publicBaseUrl, brands = BRANDS }) {
     this.root = root;
     this.store = store;
     this.api = api;
-    this.publicBaseUrl = publicBaseUrl;
+    this.brands = brands;
+    this.brand = brands.find((brand) => brand.id === api.brand) || brands[0];
+    this.publicBaseUrl = this.brand.baseUrl || publicBaseUrl;
     this.pages = [];
     this.format = '';
     /** The open page was taken off the web; Publish brings it back. */
@@ -41,10 +45,11 @@ export class StudioApp {
     this.panels = {
       content: new BlocksPanel(store, { registry, icons, onSelect: (id) => this.preview.highlight(id) }),
       style: new ThemePanel(store),
-      campaign: new CampaignPanel(store, { api, publicBaseUrl, onStatus: (...args) => this.#setStatus(...args) }),
+      campaign: new CampaignPanel(store, { api, publicBaseUrl: this.publicBaseUrl, onStatus: (...args) => this.#setStatus(...args) }),
     };
     this.ui = {
       formatSelect: root.querySelector('#format-select'),
+      brandSelect: root.querySelector('#brand-select'),
       pageSelect: root.querySelector('#page-select'),
       newPage: root.querySelector('#new-page'),
       duplicatePage: root.querySelector('#duplicate-page'),
@@ -60,6 +65,8 @@ export class StudioApp {
   }
 
   async start() {
+    this.ui.brandSelect.replaceChildren(...this.brands.map((brand) => el('option', { value: brand.id }, `${brand.label} · ${new URL(brand.baseUrl).hostname}`)));
+    this.ui.brandSelect.value = this.brand.id;
     this.#bindStore();
     this.#bindTopBar();
     this.#bindTabs();
@@ -97,7 +104,7 @@ export class StudioApp {
     const inFormat = this.pages.filter((p) => p.format === formatId);
     this.#fillPageSelect(inFormat, selectSlug);
     if (inFormat.length) await this.#openPage(selectSlug || inFormat[0].slug, { confirmed: true });
-    else await this.#startDraft(await this.api.getTemplate(BASE_TEMPLATE), { confirmed: true });
+    else await this.#startDraft(await this.api.getTemplate(this.brand.template || BASE_TEMPLATE), { confirmed: true });
   }
 
   #fillPageSelect(inFormat, selected) {
@@ -127,7 +134,7 @@ export class StudioApp {
     if (!confirmed && !this.#canLeaveCurrentPage()) return;
     const draft = structuredClone(design);
     draft.slug = '';
-    draft.campaign = { format: this.format, name: '', id: '', formUrl: '' };
+    draft.campaign = { format: this.format, name: '', id: '', formUrl: defaultFormUrlFor(this.brand.id) };
     delete draft.createdAt;
     delete draft.updatedAt;
     delete draft.unpublished;
@@ -247,6 +254,35 @@ export class StudioApp {
   }
 
   #bindTopBar() {
+    this.ui.brandSelect.addEventListener('change', async (event) => {
+      if (!this.#canLeaveCurrentPage()) { this.ui.brandSelect.value = this.brand.id; return; }
+      const nextBrand = this.brands.find((brand) => brand.id === event.target.value);
+      // No editing/publishing during a switch; commit the new workspace only after both reads succeed.
+      this.root.inert = true;
+      this.api.brand = nextBrand.id;
+      try {
+        const pages = await this.api.listPages();
+        const inFormat = pages.filter((page) => page.format === this.format);
+        const page = inFormat.length ? await this.api.getPage(inFormat[0].slug) : await this.api.getTemplate(nextBrand.template);
+        this.brand = nextBrand;
+        this.pages = pages;
+        this.publicBaseUrl = nextBrand.baseUrl;
+        this.panels.campaign.publicBaseUrl = this.publicBaseUrl;
+        this.ui.formatSelect.replaceChildren(...FORMATS.map((format) => el('option', {
+          value: format.id, selected: format.id === this.format,
+        }, `${format.label} (${pages.filter((entry) => entry.format === format.id).length})`)));
+        this.#fillPageSelect(inFormat, page.slug);
+        if (inFormat.length) {
+          this.isUnpublished = Boolean(page.unpublished);
+          this.store.load(page);
+          this.#setStatus(`${nextBrand.label} workspace`);
+        } else await this.#startDraft(page, { confirmed: true });
+      } catch (error) {
+        this.api.brand = this.brand.id;
+        this.ui.brandSelect.value = this.brand.id;
+        this.#setStatus(`Could not switch brand: ${error.message}`, 'error');
+      } finally { this.root.inert = false; }
+    });
     this.ui.formatSelect.addEventListener('change', (e) => this.#chooseFormat(e.target.value));
     this.ui.pageSelect.addEventListener('change', (e) => this.#openPage(e.target.value));
     this.ui.newPage.addEventListener('click', () => this.#startDraft(this.store.page));

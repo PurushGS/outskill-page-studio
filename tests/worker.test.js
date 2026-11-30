@@ -83,9 +83,9 @@ test('campaign names that would take the site\'s own paths are refused', async (
 });
 
 test('the studio learns the public address for links: PUBLIC_BASE_URL, else its own', async () => {
-  assert.deepEqual(await (await createTestApp().request('GET', '/api/config')).json(), { publicBaseUrl: 'https://pages.test' });
+  assert.equal((await (await createTestApp().request('GET', '/api/config')).json()).publicBaseUrl, 'https://pages.test');
   const { request } = createTestApp({ env: { PUBLIC_BASE_URL: 'https://outskill.com/resources/' } });
-  assert.deepEqual(await (await request('GET', '/api/config')).json(), { publicBaseUrl: 'https://outskill.com/resources' });
+  assert.equal((await (await request('GET', '/api/config')).json()).publicBaseUrl, 'https://outskill.com/resources');
 });
 
 test('under outskill.com/resources/: pages, their files, questions and applications work with or without the path', async () => {

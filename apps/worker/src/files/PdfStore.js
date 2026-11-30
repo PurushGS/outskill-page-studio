@@ -10,7 +10,8 @@ const KEY_PATTERN = /^pdfs\/[a-z0-9-]+\/\d{8}-\d{6}-[a-z0-9._-]+\.pdf$/;
  */
 export class PdfStore {
   /** @param {R2Bucket | undefined} bucket  undefined until the bucket is bound in wrangler.jsonc */
-  constructor(bucket, { now = () => new Date() } = {}) {
+  constructor(bucket, { now = () => new Date(), brand = 'outskill' } = {}) {
+    this.prefix = brand === 'outskill' ? '' : `brand/${brand}/`;
     this.bucket = bucket;
     this.now = now;
   }
@@ -26,7 +27,7 @@ export class PdfStore {
     const fileName = cleanFileName(name);
     const now = this.now();
     const key = `pdfs/${cleanFolder(slug)}/${stamp(now)}-${fileName}`;
-    await this.bucket.put(key, bytes, {
+    await this.bucket.put(this.prefix + key, bytes, {
       httpMetadata: { contentType: 'application/pdf', contentDisposition: `attachment; filename="${fileName}"` },
       customMetadata: { name: fileName },
     });
@@ -36,7 +37,7 @@ export class PdfStore {
   /** The stored object, or null for an unknown or malformed key. */
   async open(key) {
     if (!this.bucket || !KEY_PATTERN.test(key)) return null;
-    return this.bucket.get(key);
+    return this.bucket.get(this.prefix + key);
   }
 }
 
