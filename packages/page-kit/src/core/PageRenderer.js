@@ -48,9 +48,10 @@ ${page.meta.image ? html`<meta property="og:image" content="${page.meta.image}">
 <link rel="stylesheet" href="${theme.fontStylesheetUrl()}">
 <link rel="stylesheet" href="${this.assetBase}/packages/page-kit/styles/page-kit.css">
 ${extras('stylesheet').map((name) => html`<link rel="stylesheet" href="${this.assetBase}/packages/page-kit/styles/${name}.css">`)}
+${page.brand === 'staying-ahead' ? html`<link rel="stylesheet" href="${this.assetBase}/packages/page-kit/styles/staying-ahead.css">` : ''}
 <style>${raw(theme.toCss())}</style>
 </head>
-<body>
+<body data-brand="${page.brand || 'outskill'}">
 ${blocks}
 ${this.#bootScript(page, mode)}
 ${extras('script').map((name) => html`<script type="module" src="${this.assetBase}/packages/page-kit/src/client/${name}.js"></script>`)}

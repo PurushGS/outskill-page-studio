@@ -69,8 +69,9 @@ for (const { type, defaults, schema } of registry.describe()) {
 test('every bundled template is valid and renders a full document', () => {
   const validator = new PageValidator(registry);
   for (const [slug, template] of Object.entries(templates)) {
-    // Templates ship with a placeholder Form URL, so Publish stays blocked until a real one is pasted.
-    assert.ok(validator.validate(template).some((e) => e.includes('Form URL must look like')), `${slug} needs a real form URL`);
+    // Staying Ahead has a confirmed default; legacy templates require a form choice.
+    if (template.brand === 'staying-ahead') assert.deepEqual(validator.validate(template), []);
+    else assert.ok(validator.validate(template).some((e) => e.includes('Form URL must look like')), `${slug} needs a real form URL`);
     const page = { ...template, campaign: { ...template.campaign, formUrl: 'https://applications.growthschool.io/5122/24542/19240' } };
     assert.deepEqual(validator.validate(page), [], `${slug} should be valid`);
     const doc = renderer.render(page);

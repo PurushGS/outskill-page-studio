@@ -7,13 +7,16 @@ const registry = createDefaultRegistry();
 const icons = new IconLibrary();
 const api = new StudioApi();
 // Links are shown and copied with the public domain even when the studio is opened on another address.
-const { publicBaseUrl } = await api.getConfig().catch(() => ({ publicBaseUrl: location.origin }));
+const { publicBaseUrl, brands, defaultBrand } = await api.getConfig().catch(() => ({ publicBaseUrl: location.origin }));
+
+api.brand = defaultBrand || 'outskill';
 
 new StudioApp({
   root: document.body,
   store: new PageStore(),
   api,
   publicBaseUrl,
+  brands,
   renderer: new PageRenderer({ registry, icons, assetBase: location.origin }),
   registry,
   icons,

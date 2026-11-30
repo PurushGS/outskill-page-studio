@@ -1,0 +1,35 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "staying-ahead-page-studio",
+  "main": "apps/worker/src/index.js",
+  "compatibility_date": "2026-11-01",
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/apps/*",
+      "/templates/*"
+    ]
+  },
+  "kv_namespaces": [
+    {
+      "binding": "PAGES", "id": "c95271aaf0fe44888ddefc2daa1986e8"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "FILES",
+      "bucket_name": "staying-ahead-page-files"
+    }
+  ],
+  "vars": {
+    "PUBLIC_BASE_URL": "https://outskill.live",
+    "STAYING_AHEAD_BASE_URL": "https://stayingahead.live",
+    "DEFAULT_BRAND": "staying-ahead"
+  },
+  "routes": [],
+  "workers_dev": true
+}

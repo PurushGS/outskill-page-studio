@@ -90,6 +90,8 @@ export class PageService {
   }
 
   async #validateAndSave(page, { createdAt }) {
+    if (page.brand && page.brand !== this.pages.brand) throw new HttpError(422, 'Page belongs to a different brand');
+    page = { ...page, brand: this.pages.brand };
     const errors = this.validator.validate(page);
     if (errors.length) throw new HttpError(422, 'Page is not valid', errors);
     const saved = { ...page, createdAt: createdAt ?? this.now().toISOString(), updatedAt: this.now().toISOString() };

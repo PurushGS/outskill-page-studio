@@ -2,7 +2,7 @@ import { el } from '../dom.js';
 import { Panel, field } from './Panel.js';
 import { FieldEditor } from './FieldEditor.js';
 import { findFormat, parseFormUrl } from '../../../../packages/attribution/src/formats.js';
-import { APPLICATION_FORMS, findApplicationForm, formLabel, formUrlFor } from '../../../../packages/attribution/src/applicationForms.js';
+import { applicationFormsFor, findApplicationForm, formLabel, formUrlFor } from '../../../../packages/attribution/src/applicationForms.js';
 import { buildTrackedLink, slugify } from '../../../../packages/attribution/src/attribution.js';
 import { QuestionFlow } from '../../../../packages/lead-flow/src/QuestionFlow.js';
 
@@ -118,16 +118,18 @@ export class CampaignPanel extends Panel {
    * it, shown as "Current link", until another form is chosen.
    */
   #formSelect(formUrl, onChange) {
-    const known = findApplicationForm(formUrl);
+    const brand = this.store.page.brand || 'outskill';
+    const forms = applicationFormsFor(brand);
+    const known = findApplicationForm(formUrl, brand);
     // A template's placeholder link is no form at all: show the prompt instead.
     const other = !known && parseFormUrl(formUrl) ? formUrl : '';
-    const channels = [...new Set(APPLICATION_FORMS.map((f) => f.channel))];
+    const channels = [...new Set(forms.map((f) => f.channel))];
     return el('select', { class: 'input', onchange: (e) => onChange(e.target.value) },
       el('option', { value: '', disabled: true, selected: !known && !other }, 'Choose the application form…'),
       other ? el('option', { value: other, selected: true }, `Current link: ${other}`) : null,
       channels.map((channel) => el('optgroup', { label: channel },
-        APPLICATION_FORMS.filter((f) => f.channel === channel).map((f) =>
-          el('option', { value: formUrlFor(f.formId), selected: known === f }, formLabel(f))))),
+        forms.filter((f) => f.channel === channel).map((f) =>
+          el('option', { value: formUrlFor(f.formId, brand), selected: known === f }, formLabel(f))))),
     );
   }
 

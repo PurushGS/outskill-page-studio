@@ -1,11 +1,10 @@
 import { html, safeUrl } from '../../core/html.js';
 import { ShowcaseBlock, svg } from './ShowcaseBlock.js';
-import { GuideSteps } from './GuideSteps.js';
+import { GuideLayout } from './GuideLayout.js';
 
 /**
- * Every step after the open ones, blurred and locked, below the application
- * form. The steps are read from the page's Guide steps section, so the two
- * never disagree; each one links to the form.
+ * A group of locked steps, or one referenced step, at any position on the page.
+ * Content stays in GuideSteps so the sidebar and individual sections agree.
  */
 export class GuideRest extends ShowcaseBlock {
   static type = 'sc-guide-rest';
@@ -18,14 +17,11 @@ export class GuideRest extends ShowcaseBlock {
   static defaults = { label: 'Unlock to read', href: '#join' };
 
   renderContent() {
-    const source = (this.context.page?.blocks ?? []).find((b) => b.type === GuideSteps.type);
-    const props = source ? { ...GuideSteps.defaults, ...source.props } : null;
-    const from = props ? GuideSteps.openCount(props) : 0;
-    const locked = props ? props.steps.slice(from) : [];
+    const locked = GuideLayout.steps(this.context.page || { blocks: [] }, { props: this.props });
     if (!locked.length) return html`<div class="o-in"></div>`;
     return html`<div class="o-in"><div class="o-tbody"><div></div><div class="o-content o-locked">
-      ${locked.map((s, i) => html`<a class="o-step o-lockstep" href="${safeUrl(this.props.href || '#join')}">
-        <p class="o-lbl o-lock-tag">${svg('lock')}Step ${String(from + i + 1).padStart(2, '0')}${this.props.label ? html` · <span${this.editable('label')}>${this.props.label}</span>` : ''}</p>
+      ${locked.map(({ step: s, index }) => html`<a class="o-step o-lockstep" href="${safeUrl(this.props.href || '#join')}">
+        <p class="o-lbl o-lock-tag">${svg('lock')}Step ${String(index + 1).padStart(2, '0')}${this.props.label ? html` · <span${this.editable('label')}>${this.props.label}</span>` : ''}</p>
         <div class="o-blurred" aria-hidden="true"><h2>${s.title}</h2><div class="o-fake"><i></i><i></i><i class="s"></i><i></i><b></b><i class="s"></i></div></div>
       </a>`)}
     </div></div></div>`;

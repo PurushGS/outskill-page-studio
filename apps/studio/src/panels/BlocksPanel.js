@@ -1,6 +1,7 @@
 import { el } from '../dom.js';
 import { Panel } from './Panel.js';
 import { FieldEditor } from './FieldEditor.js';
+import { GuideLayout } from '../../../../packages/page-kit/src/components/showcase/GuideLayout.js';
 
 /** The inline application form: on every page, exactly once. */
 const REQUIRED_BLOCK = 'lead-form';
@@ -64,7 +65,9 @@ export class BlocksPanel extends Panel {
   }
 
   #blockRow(block, i, count) {
-    const label = this.registry.get(block.type).label;
+    const step = block.type === 'sc-guide-rest' && block.props?.stepId
+      ? GuideLayout.steps(this.store.page, block)[0] : null;
+    const label = step ? `Locked step ${step.index + 1} · ${step.step.title}` : this.registry.get(block.type).label;
     const move = (to) => this.store.mutate((page) => page.blocks.splice(to, 0, ...page.blocks.splice(i, 1)));
     return el('li', { class: `block-list__item${block.id === this.selectedId ? ' is-selected' : ''}` },
       el('button', { type: 'button', class: 'block-list__name', onclick: () => this.select(block.id) },
@@ -133,8 +136,38 @@ export class BlocksPanel extends Panel {
 
   #editor(block, index) {
     const { label, schema } = this.registry.get(block.type);
+    const locked = block.type === 'sc-guide-rest';
+    const steps = locked ? GuideLayout.steps(this.store.page, block) : [];
+    const reference = block.props?.stepId && steps[0];
+    const sourceIndex = reference ? this.store.page.blocks.indexOf(reference.source) : -1;
+    const stepSchema = reference ? this.registry.get('sc-guide-steps').schema.find((field) => field.key === 'steps').itemSchema : [];
     return el('div', { class: 'block-editor' },
       el('h3', { class: 'panel__title' }, `Editing: ${label}`),
+      locked ? el('div', { class: 'add-section' },
+        ...['above', 'below'].map((position) => el('button', {
+          type: 'button', class: 'btn btn--ghost btn--sm',
+          onclick: () => {
+            this.store.mutate((page) => {
+              const current = page.blocks.findIndex((entry) => entry.id === block.id);
+              const [section] = page.blocks.splice(current, 1);
+              const form = page.blocks.findIndex((entry) => entry.type === REQUIRED_BLOCK);
+              page.blocks.splice(form + (position === 'below' ? 1 : 0), 0, section);
+            });
+            this.onSelect(block.id);
+          },
+        }, `Move ${position} application form`)),
+      ) : null,
+      locked && !block.props?.stepId && steps.length ? el('div', {},
+        el('p', { class: 'hint' }, 'Move this whole group with the arrows above, or separate its steps to place each one anywhere on the page.'),
+        el('button', { type: 'button', class: 'btn btn--ghost', onclick: () => {
+          this.store.mutate((page) => GuideLayout.split(page, block.id));
+          this.select(block.id);
+        } }, 'Make steps individually movable'),
+      ) : null,
+      reference ? el('div', {},
+        el('p', { class: 'hint' }, 'This step can move above or below the application form using its section arrows. Content edits also update the guide’s contents list; the step number stays with the guide order.'),
+        this.fieldEditor.render(stepSchema, ['blocks', sourceIndex, 'props', 'steps', reference.index]),
+      ) : null,
       this.fieldEditor.render(schema, ['blocks', index, 'props']),
     );
   }
