@@ -1,3 +1,4 @@
+import { findBrand } from '../../../../packages/brands/src/brands.js';
 import { htmlResponse, json, messageHtml, readJson } from '../http/responses.js';
 import { realLink } from '../leads/LeadService.js';
 
@@ -40,7 +41,7 @@ export class PageController {
       return new Response(null, { status: 302, headers: { Location: url.toString(), 'Cache-Control': 'public, max-age=60' } });
     }
     if (!page || page.unpublished) return htmlResponse(messageHtml('Page not found', `No page called “${cleanSlug(slug)}”.`), { status: 404, headers: { 'Cache-Control': 'no-store' } });
-    const next = { whatsappUrl: realLink(page.integrations?.whatsappCommunityUrl), redirectUrl: page.campaign?.redirectUrl || '' };
+    const next = { whatsappUrl: realLink(page.integrations?.whatsappCommunityUrl), redirectUrl: page.campaign?.redirectUrl || '', brand: findBrand(page.brand || 'outskill') };
     return htmlResponse(this.thankYou.render(next), { headers: { 'Cache-Control': 'public, max-age=60' } });
   };
 

@@ -82,3 +82,18 @@ test('Staying Ahead: PDF upload → lead → answers → completion → separate
   assert.match(await download.text(), /Dummy QA resource/);
   assert.equal((await app.handle(new Request(`https://outskill.live/files/${file.key}`))).status, 404);
 });
+
+test('each brand\'s thank-you page carries its own name and logo, never the other brand\'s', async () => {
+  const { request, env } = createTestApp({ env: { PUBLIC_BASE_URL: 'https://outskill.live' } });
+  await publish(request, 'outskill');
+  await publish(request, 'staying-ahead');
+  const app = createApp(env);
+  const sa = await (await app.handle(new Request('https://stayingahead.live/shared-campaign/thank-you'))).text();
+  assert.match(sa, /<title>Thank you \| Staying Ahead<\/title>/);
+  assert.match(sa, /<img class="o-th-logo" src="https:\/\/stayingahead\.ai\/homepage\/salogo\.svg" alt="Staying Ahead">/);
+  assert.match(sa, /valuable Staying Ahead learner/);
+  assert.doesNotMatch(sa, /Outskill/);
+  const os = await (await app.handle(new Request('https://outskill.live/shared-campaign/thank-you'))).text();
+  assert.match(os, /<span class="o-th-wm">Outskill<\/span>/);
+  assert.doesNotMatch(os, /Staying Ahead/);
+});

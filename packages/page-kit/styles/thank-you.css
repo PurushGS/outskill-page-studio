@@ -14,6 +14,7 @@ html.o-th-open,html.o-th-open body{overflow:hidden}
 .o-th-bg::after{content:"";position:absolute;inset:0;background:radial-gradient(75% 75% at 50% 50%,rgba(8,9,6,.1),rgba(8,9,6,.32))}
 .o-th-head{display:flex;align-items:center;height:96px;width:100%;max-width:1200px;margin:0 auto;padding:0 24px}
 .o-th-wm{font:400 26px/1 var(--body);color:#fff}
+.o-th-logo{display:block;height:34px;width:auto}
 .o-th-wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:8px 24px 72px}
 /* the card: same build as the course card */
 .o-th-card{display:grid;grid-template-columns:1.2fr 1fr;width:100%;max-width:1000px;border-radius:12px;background:rgba(25,24,16,.9);border:1px solid rgba(255,255,255,.08);backdrop-filter:blur(20px) saturate(1.1);-webkit-backdrop-filter:blur(20px) saturate(1.1);box-shadow:0 50px 100px -40px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.05)}
@@ -64,6 +65,7 @@ html.o-th-open,html.o-th-open body{overflow:hidden}
 @media (max-width:560px){
   .o-th-head{height:64px;padding:0 20px}
   .o-th-wm{font-size:22px}
+  .o-th-logo{height:28px}
   .o-th-wrap{padding:0 14px 18px;align-items:flex-start}
   .o-th-l{padding:26px 22px 4px}
   .o-th-k{font-size:14.5px}
