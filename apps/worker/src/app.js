@@ -1,11 +1,12 @@
 import { BRANDS, findBrand } from '../../../packages/brands/src/brands.js';
-import { createDefaultRegistry, IconLibrary, PageRenderer, PageValidator } from '../../../packages/page-kit/src/index.js';
+import { createDefaultRegistry, IconLibrary, PageRenderer, PageValidator, ThankYouPage } from '../../../packages/page-kit/src/index.js';
 import { templates } from '../../../templates/index.js';
 import { Router } from './http/Router.js';
 import { HttpError, json } from './http/responses.js';
 import { StudioAuth } from './http/StudioAuth.js';
 import { PageRepository } from './pages/PageRepository.js';
 import { PageService } from './pages/PageService.js';
+import { WhatsAppLinkCheck } from './pages/WhatsAppLinkCheck.js';
 import { LeadService } from './leads/LeadService.js';
 import { FormsApiClient } from './leads/FormsApiClient.js';
 import { PageController } from './controllers/PageController.js';
@@ -41,9 +42,10 @@ function createScopedApp(env) {
 
   const pageController = new PageController({
     pages,
-    pageService: new PageService({ pages, validator: new PageValidator(registry) }),
+    pageService: new PageService({ pages, validator: new PageValidator(registry), whatsapp: new WhatsAppLinkCheck() }),
     // Pages load their CSS/JS and post applications under the public path, so they work behind outskill.com/<path>/.
     renderer: new PageRenderer({ registry, icons: new IconLibrary(), assetBase: basePath }),
+    thankYou: new ThankYouPage({ assetBase: basePath }),
     auth,
   });
   const forms = new FormsApiClient({ baseUrl: env.FORM_API_URL, token: env.FORMS_API_TOKEN });
@@ -73,7 +75,11 @@ function createScopedApp(env) {
     .get('/:slug', pageController.renderPage)
     // After someone applies, the page shows its form in the address: /<campaign>/<programId>/<formId>/<campaignId?>. That link opens the same page.
     .get('/:slug/:programId(\\d+)/:formId(\\d+)', pageController.renderPage)
-    .get('/:slug/:programId(\\d+)/:formId(\\d+)/:campaignId(\\d+)', pageController.renderPage);
+    .get('/:slug/:programId(\\d+)/:formId(\\d+)/:campaignId(\\d+)', pageController.renderPage)
+    // After applying, the visitor is sent to the thank-you page: the same address with /thank-you on the end.
+    .get('/:slug/thank-you', pageController.renderThankYou)
+    .get('/:slug/:programId(\\d+)/:formId(\\d+)/thank-you', pageController.renderThankYou)
+    .get('/:slug/:programId(\\d+)/:formId(\\d+)/:campaignId(\\d+)/thank-you', pageController.renderThankYou);
 
   return {
     async handle(request) {
@@ -101,10 +107,10 @@ function createScopedApp(env) {
 }
 
 /**
- * What the public domain serves: a page (/<campaign>, or /<campaign>/<programId>/<formId>/<campaignId?>), its CSS/JS,
+ * What the public domain serves: a page (/<campaign>, or /<campaign>/<programId>/<formId>/<campaignId?>), its thank-you page (the same + /thank-you), its CSS/JS,
  * the application form's calls, and the emailed PDF (/r/<campaign> and /files/…). Everything else there is "not found".
  */
-const PUBLIC_PATHS = /^\/(?:(?!studio\/?$)[a-z0-9-]+(?:\/\d+){0,3}\/?|packages\/.+|files\/pdfs\/.+|r\/[a-z0-9-]+\/?|api\/forms\/[^/]+\/questionflow|api\/leads(?:\/response|\/complete|\/notify)?)$/;
+const PUBLIC_PATHS = /^\/(?:(?!studio\/?$)[a-z0-9-]+(?:\/\d+){0,3}(?:\/thank-you)?\/?|packages\/.+|files\/pdfs\/.+|r\/[a-z0-9-]+\/?|api\/forms\/[^/]+\/questionflow|api\/leads(?:\/response|\/complete|\/notify)?)$/;
 
 function isPublicHost(env, url) {
   return Boolean(env.PUBLIC_BASE_URL) && new URL(env.PUBLIC_BASE_URL).host === url.host;

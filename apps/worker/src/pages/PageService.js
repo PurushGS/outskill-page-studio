@@ -1,6 +1,7 @@
 import { findFormat } from '../../../../packages/attribution/src/formats.js';
 import { slugify } from '../../../../packages/attribution/src/attribution.js';
 import { HttpError } from '../http/responses.js';
+import { realLink } from '../leads/LeadService.js';
 
 /** Paths the app itself uses, so no campaign can take them as its page link. */
 export const RESERVED_SLUGS = new Set(['studio', 'api', 'apps', 'packages', 'templates', 'admin', 'login', 'favicon-ico', 'robots-txt', 'r', 'files']);
@@ -13,12 +14,15 @@ export const RESERVED_SLUGS = new Set(['studio', 'api', 'apps', 'packages', 'tem
  *   - the format never changes after creation; the campaign ID is always the page link; the form URL is whatever the
  *     editor typed and may be edited later
  *   - unpublishing keeps the page but takes it off the web; publishing again brings it back
+ *   - the WhatsApp community link must open WhatsApp (people are sent there after applying)
  *   - nothing invalid is ever saved
  */
 export class PageService {
-  constructor({ pages, validator, now = () => new Date() }) {
+  /** @param {{ pages, validator, whatsapp?: { wrongDestination(link: string): Promise<string> }, now? }} deps */
+  constructor({ pages, validator, whatsapp = { wrongDestination: async () => '' }, now = () => new Date() }) {
     this.pages = pages;
     this.validator = validator;
+    this.whatsapp = whatsapp;
     this.now = now;
   }
 
@@ -94,6 +98,11 @@ export class PageService {
     page = { ...page, brand: this.pages.brand };
     const errors = this.validator.validate(page);
     if (errors.length) throw new HttpError(422, 'Page is not valid', errors);
+    const whatsappLink = realLink(page.integrations?.whatsappCommunityUrl);
+    const elsewhere = whatsappLink && await this.whatsapp.wrongDestination(whatsappLink);
+    if (elsewhere) {
+      throw new HttpError(422, 'Page is not valid', [`The WhatsApp community link opens ${elsewhere}, not WhatsApp. People are sent there after they apply, so paste the community's invite link (https://chat.whatsapp.com/…) or leave it empty`]);
+    }
     const saved = { ...page, createdAt: createdAt ?? this.now().toISOString(), updatedAt: this.now().toISOString() };
     await this.pages.save(saved);
     return saved;

@@ -45,7 +45,7 @@ export class StudioApp {
     this.panels = {
       content: new BlocksPanel(store, { registry, icons, onSelect: (id) => this.preview.highlight(id) }),
       style: new ThemePanel(store),
-      campaign: new CampaignPanel(store, { api, publicBaseUrl: this.publicBaseUrl, onStatus: (...args) => this.#setStatus(...args) }),
+      campaign: new CampaignPanel(store, { api, publicBaseUrl: this.publicBaseUrl, onStatus: (...args) => this.#setStatus(...args), onFormatChange: (id) => this.#moveDraftToFormat(id) }),
     };
     this.ui = {
       formatSelect: root.querySelector('#format-select'),
@@ -149,6 +149,7 @@ export class StudioApp {
    * Like + New page, but the copy keeps everything: application form,
    * redirect, resource PDF and links, WhatsApp link. Only the campaign name
    * (and so the page link) is new: "<name> (copy)", to be renamed before publishing.
+   * The copy can be put in any format on the Campaign tab before it is published.
    */
   #duplicatePage() {
     if (!this.#canLeaveCurrentPage()) return;
@@ -164,7 +165,18 @@ export class StudioApp {
     this.store.load(copy, { draft: true });
     this.ui.pageSelect.prepend(el('option', { value: '', selected: true }, `✎ Copy of ${page.campaign?.name || 'page'} (not published yet)`));
     this.root.querySelector('[data-tab="campaign"]').click();
-    this.#setStatus('Duplicated: everything is copied, including the application form and PDF. Rename the campaign (that makes the new page link), then Publish.');
+    this.#setStatus('Duplicated: everything is copied, including the application form and PDF. Pick its format (YouTube, Instagram, …) and rename the campaign (that makes the new page link), then Publish.');
+  }
+
+  /** A new page or copy moved to another format: show that format's pages, with the draft on top. */
+  #moveDraftToFormat(formatId) {
+    const label = this.ui.pageSelect.querySelector('option[value=""]')?.textContent || '✎ New page (not published yet)';
+    this.format = formatId;
+    this.ui.formatSelect.value = formatId;
+    this.#fillPageSelect(this.pages.filter((p) => p.format === formatId));
+    this.ui.pageSelect.querySelectorAll('option[value=""]').forEach((option) => option.remove());
+    this.ui.pageSelect.prepend(el('option', { value: '', selected: true }, label));
+    this.#setStatus(`This page will be published in the ${findFormat(formatId).label} format.`);
   }
 
   // ---------- publishing ----------

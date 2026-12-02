@@ -117,6 +117,7 @@ test('the public domain shows pages and takes applications, but never the studio
   const pub = createTestApp({ env: { PUBLIC_BASE_URL: 'https://pages.test/p', PAGES: app.env.PAGES } });
 
   assert.equal((await pub.request('GET', '/p/live-test')).status, 200);
+  assert.equal((await pub.request('GET', '/p/live-test/5122/24542/19240/thank-you')).status, 200, 'the thank-you page is public too');
   assert.equal((await pub.request('GET', '/p/packages/page-kit/styles/page-kit.css')).status, 200);
   assert.equal((await pub.request('GET', '/p/api/forms/24542/questionflow')).status, 200);
   assert.equal((await pub.request('POST', '/p/api/leads', { body: submission(body.page) })).status, 201);
@@ -216,6 +217,88 @@ test('renaming the campaign moves the page to a new link; the old link (and its 
   await createPage(request, { format: 'x', name: 'Taken name' });
   const clash = await request('POST', '/api/pages/free-llm-video-yt-copy/rename', { body: { ...moved, slug: 'free-llm-video-yt-copy', campaign: { ...moved.campaign, name: 'Taken name' } }, headers: auth });
   assert.equal(clash.status, 409);
+});
+
+test('after applying, the page\'s thank-you page counts down to its WhatsApp community, or to its Redirect URL', async () => {
+  const { request } = createTestApp();
+  const { body } = await createPage(request, { format: 'youtube', name: 'Thanks test', formUrl: 'https://applications.growthschool.io/1426/24774' });
+  const page = body.page;
+  page.integrations.whatsappCommunityUrl = 'https://chat.whatsapp.com/abc';
+  await request('PUT', `/api/pages/${page.slug}`, { body: page, headers: auth });
+
+  for (const path of ['/thanks-test/thank-you', '/thanks-test/1426/24774/thank-you', '/thanks-test/1426/24774/19240/thank-you']) {
+    const res = await request('GET', path);
+    assert.equal(res.status, 200, path);
+    const html = await res.text();
+    assert.match(html, /Thank you for signing up\./);
+    assert.match(html, /data-go-url="https:\/\/chat\.whatsapp\.com\/abc"/);
+    assert.match(html, /Join the WhatsApp community/);
+    assert.match(html, /<meta name="robots" content="noindex">/);
+  }
+  page.campaign.redirectUrl = 'https://outskill.com/next';
+  await request('PUT', `/api/pages/${page.slug}`, { body: page, headers: auth });
+  const redirected = await (await request('GET', '/thanks-test/thank-you')).text();
+  assert.match(redirected, /data-go-url="https:\/\/outskill\.com\/next"/);
+  assert.match(redirected, />Continue</);
+
+  // No next step: the thank-you stays, without a countdown or button.
+  page.campaign.redirectUrl = '';
+  page.integrations.whatsappCommunityUrl = 'https://chat.whatsapp.com/REPLACE_WITH_COMMUNITY_INVITE';
+  await request('PUT', `/api/pages/${page.slug}`, { body: page, headers: auth });
+  const stays = await (await request('GET', '/thanks-test/thank-you')).text();
+  assert.match(stays, /data-go-url=""/);
+  assert.doesNotMatch(stays, /o-th-btn/);
+  assert.doesNotMatch(stays, /redirecting|Outskill AI community/, 'it does not promise a redirect it will not make');
+
+  assert.equal((await request('GET', '/no-such-page/thank-you')).status, 404);
+  await request('POST', `/api/pages/${page.slug}/unpublish`, { headers: auth });
+  assert.equal((await request('GET', '/thanks-test/thank-you')).status, 404, 'an unpublished page has no thank-you page');
+});
+
+test('a WhatsApp community link that opens another website is refused on Publish; short links to WhatsApp are fine', async () => {
+  const redirect = (to) => () => new Response(null, { status: 302, headers: { Location: to } });
+  const { request } = createTestApp({
+    links: {
+      'https://links.example.com/AIOS': redirect('https://stayingahead.ai/IGIP?utm_campaign=aios'),
+      'https://stayingahead.ai/IGIP?utm_campaign=aios': () => new Response('<html>sign up</html>', { status: 200 }),
+      'https://links.example.com/SA-RC': redirect('https://chat.whatsapp.com/Ljr'),
+      'https://links.example.com/down': () => { throw new TypeError('network'); },
+    },
+  });
+  const { body } = await createPage(request, { format: 'youtube', name: 'WA check', formUrl: 'https://applications.growthschool.io/1426/24774' });
+  const page = body.page;
+
+  page.integrations.whatsappCommunityUrl = 'https://links.example.com/AIOS';
+  const refused = await request('PUT', `/api/pages/${page.slug}`, { body: page, headers: auth });
+  assert.equal(refused.status, 422);
+  assert.match((await refused.json()).details.join(' '), /opens stayingahead\.ai, not WhatsApp/);
+  const saved = await (await request('GET', `/api/pages/${page.slug}`, { headers: auth })).json();
+  assert.notEqual((saved.page ?? saved).integrations.whatsappCommunityUrl, 'https://links.example.com/AIOS', 'nothing was saved');
+
+  const draft = await draftFrom(request, { format: 'youtube', name: 'WA new page', formUrl: 'https://applications.growthschool.io/1426/24774' });
+  draft.integrations.whatsappCommunityUrl = 'https://links.example.com/AIOS';
+  assert.equal((await request('POST', '/api/pages', { body: draft, headers: auth })).status, 422, 'new pages are checked too');
+
+  for (const ok of ['https://links.example.com/SA-RC', 'https://chat.whatsapp.com/abc', 'https://wa.me/919999999999', 'https://links.example.com/down', '']) {
+    page.integrations.whatsappCommunityUrl = ok;
+    assert.equal((await request('PUT', `/api/pages/${page.slug}`, { body: page, headers: auth })).status, 200, ok || '(empty)');
+  }
+});
+
+test('a duplicated design can be published in any format, and keeps that format afterwards', async () => {
+  const { request } = createTestApp();
+  const { body: youtube } = await createPage(request, { format: 'youtube', name: 'Design source', formUrl: 'https://applications.growthschool.io/1426/24774' });
+  for (const format of ['instagram', 'x', 'linkedin', 'facebook', 'whatsapp']) {
+    const copy = { ...structuredClone(youtube.page), slug: '', campaign: { ...youtube.page.campaign, format, name: `Design source ${format}` } };
+    const res = await request('POST', '/api/pages', { body: copy, headers: auth });
+    assert.equal(res.status, 201, format);
+    const { page } = await res.json();
+    assert.equal(page.campaign.format, format);
+    assert.deepEqual(page.blocks, youtube.page.blocks, 'the whole design comes along');
+  }
+  const list = await (await request('GET', '/api/pages', { headers: auth })).json();
+  const studio = (list.pages ?? list).filter((p) => p.source === 'studio');
+  assert.deepEqual(new Set(studio.map((p) => p.format)), new Set(['youtube', 'instagram', 'x', 'linkedin', 'facebook', 'whatsapp']));
 });
 
 test('unpublish takes a page and its form offline; Publish brings it back unchanged at the same link', async () => {

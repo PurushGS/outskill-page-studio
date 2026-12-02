@@ -1,7 +1,7 @@
 import { el } from '../dom.js';
 import { Panel, field } from './Panel.js';
 import { FieldEditor } from './FieldEditor.js';
-import { findFormat, parseFormUrl } from '../../../../packages/attribution/src/formats.js';
+import { FORMATS, findFormat, parseFormUrl } from '../../../../packages/attribution/src/formats.js';
 import { applicationFormsFor, findApplicationForm, formLabel, formUrlFor } from '../../../../packages/attribution/src/applicationForms.js';
 import { buildTrackedLink, slugify } from '../../../../packages/attribution/src/attribution.js';
 import { QuestionFlow } from '../../../../packages/lead-flow/src/QuestionFlow.js';
@@ -28,12 +28,14 @@ export class CampaignPanel extends Panel {
    * @param {StudioApi} deps.api
    * @param {string} deps.publicBaseUrl  where pages are shared, e.g. https://outskill.com/resources
    * @param {(message: string, tone?: string, link?: string) => void} deps.onStatus
+   * @param {(formatId: string) => void} [deps.onFormatChange]  a new page or copy was moved to another format
    */
-  constructor(store, { api, publicBaseUrl, onStatus }) {
+  constructor(store, { api, publicBaseUrl, onStatus, onFormatChange = () => {} }) {
     super(store);
     this.api = api;
     this.publicBaseUrl = publicBaseUrl;
     this.onStatus = onStatus;
+    this.onFormatChange = onFormatChange;
     this.fields = new FieldEditor(store, null);
   }
 
@@ -43,17 +45,34 @@ export class CampaignPanel extends Panel {
     return [
       el('div', { class: 'campaign-head' }, el('span', { class: 'format-badge' }, `${format.label} page`)),
       el('h3', { class: 'panel__title' }, 'Campaign'),
+      this.store.isDraft ? this.#formatField(format) : null,
       this.#campaignFields(),
       el('h3', { class: 'panel__title' }, 'After someone applies'),
       this.#emailPdf(),
       this.fields.render(RESOURCE_SCHEMA, ['integrations']),
-      this.#input(['integrations', 'whatsappCommunityUrl'], 'WhatsApp community invite link', 'e.g. https://chat.whatsapp.com/… After applying, people see a 5-second countdown and are taken here (unless a Redirect URL is set). Leave empty to hide the button'),
+      this.#input(['integrations', 'whatsappCommunityUrl'], 'WhatsApp community invite link', 'e.g. https://chat.whatsapp.com/… After applying, people get the thank-you page, then a 5-second countdown takes them here (unless a Redirect URL is set). Must open WhatsApp; Publish checks it. Leave empty for no redirect'),
       el('h3', { class: 'panel__title' }, 'Sharing & SEO'),
       this.#input(['meta', 'title'], 'Page title', 'Browser tab and link previews on WhatsApp, X, LinkedIn'),
       this.#input(['meta', 'description'], 'Description'),
       this.#input(['meta', 'image'], 'Preview image URL', 'Optional. 1200×630 works best'),
       this.store.isDraft ? null : this.#trackedLinks(format),
     ];
+  }
+
+  /**
+   * Any design can be used for any format: a new page or a copy picks its
+   * format here before its first Publish. After that the format stays, so the
+   * page's tracked links keep their channel.
+   */
+  #formatField(format) {
+    const select = el('select', {
+      class: 'input',
+      onchange: (e) => {
+        this.store.set(['campaign', 'format'], e.target.value);
+        this.onFormatChange(e.target.value);
+      },
+    }, FORMATS.map((f) => el('option', { value: f.id, selected: f.id === format.id }, f.label)));
+    return field('Format', select, 'Which channel this page is for. Any design works for every format; this can\'t be changed after the first Publish');
   }
 
   /**
@@ -107,7 +126,7 @@ export class CampaignPanel extends Panel {
         ? 'Saved with every application. The page link is made from it'
         : 'Saved with every application. Renaming changes the page link when you Publish; links already shared keep working'),
       field('Page link', [pageLink, linkNote]),
-      field('Redirect URL', redirectInput, 'Optional. After someone applies, they see a thank-you message and a 5-second countdown, then go to this link. Takes the place of the WhatsApp community redirect'),
+      field('Redirect URL', redirectInput, 'Optional. After someone applies, they see the thank-you page and a 5-second countdown, then go to this link. Takes the place of the WhatsApp community redirect'),
       field('Application form', [formSelect, formIds, questions.root], 'Required. Applications from this page go to this form; the form link is built for you'),
     ];
   }

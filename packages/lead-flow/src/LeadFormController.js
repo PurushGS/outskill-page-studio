@@ -13,9 +13,10 @@ import { TrackingEvents } from './tracking/TrackingEvents.js';
  *      the background; answers are then sent one by one as they are given
  *      (so a visitor who leaves half way is still captured)
  *   3. the last unanswered question's answer is held back; Submit sends it
- *      as "fully submitted" and completes the application, then shows the
- *      success panel, which counts down and then sends the visitor on: to
- *      the page's Redirect URL if it has one, else to its WhatsApp community
+ *      as "fully submitted" and completes the application, then opens the
+ *      thank-you page (/<campaign>/<programId>/<formId>/<campaignId?>/thank-you),
+ *      which counts down to the page's Redirect URL or WhatsApp community.
+ *      The studio preview stays put and shows the success panel instead.
  *
  * Collaborators are injected (validator, tracker, transport, attribution)
  * so each can be replaced in tests or reused in another project's form.
@@ -34,8 +35,10 @@ export class LeadFormController {
    * @param {number} [deps.redirectSeconds]  countdown on the thank-you screen before the visitor is sent on
    * @param {string} [deps.basePath]  the public path pages live under ("" on outskill.live)
    * @param {(path: string) => void} [deps.showAddress]  how the address bar is changed after applying (null = never, e.g. preview)
+   * @param {((path: string) => void)|null} [deps.openThankYou]  how the thank-you page is opened (null = show the success panel here instead)
+   * @param {number} [deps.webengageWaitMs]  how long the thank-you page waits for the WebEngage event to leave
    */
-  constructor({ form, successPanel, transport, tracker, attribution, validator = new LeadValidator(), createDelayMs = 800, redirect = (url) => { window.location.href = url; }, redirectSeconds = 3, basePath = '', showAddress = (path) => { window.history.replaceState(window.history.state, '', path + window.location.search + window.location.hash); } }) {
+  constructor({ form, successPanel, transport, tracker, attribution, validator = new LeadValidator(), createDelayMs = 800, redirect = (url) => { window.location.href = url; }, redirectSeconds = 3, basePath = '', showAddress = (path) => { window.history.replaceState(window.history.state, '', path + window.location.search + window.location.hash); }, openThankYou = null, webengageWaitMs = 2000 }) {
     this.form = form;
     this.successPanel = successPanel;
     this.transport = transport;
@@ -47,6 +50,8 @@ export class LeadFormController {
     this.redirectSeconds = redirectSeconds;
     this.basePath = basePath;
     this.showAddress = showAddress;
+    this.openThankYou = openThankYou;
+    this.webengageWaitMs = webengageWaitMs;
     this.submitButton = form.querySelector('[type="submit"]');
     this.status = form.querySelector('.pk-form__status');
     const host = form.querySelector('[data-questions]');
@@ -88,6 +93,7 @@ export class LeadFormController {
     }
 
     this.#setBusy(true);
+    let leaving = false;
     try {
       await this.#ensureLead(input);
       this.#syncAnswers();
@@ -99,16 +105,24 @@ export class LeadFormController {
 
       // The visit's UTMs go along so the server can put them in the WebEngage event.
       const result = await this.transport.complete({ leadUUID: this.lead.leadUUID, userJwt: this.lead.token, attribution: this.attribution.collect() });
-      this.#tellWebEngage(result.webengage, lead);
+      const told = this.#tellWebEngage(result.webengage, lead);
       this.tracker.identify(lead.email, { email: lead.email, name: lead.name, phone: lead.phone });
       this.tracker.track(TrackingEvents.LEAD_SUBMITTED, { leadId: this.lead.leadUUID, formUrl: this.form.dataset.formUrl });
+      if (this.openThankYou) {
+        // The event has to leave before the page does (its relay fallback runs from here), but the visitor never waits long for it.
+        await Promise.race([told, new Promise((resolve) => setTimeout(resolve, this.webengageWaitMs))]);
+        leaving = true;
+        this.openThankYou(`${this.#appliedPath()}/thank-you`);
+        return;
+      }
       this.#showApplied();
       this.#showSuccess(result);
     } catch (err) {
       if (err.fieldErrors) this.#showErrors(err.fieldErrors);
       this.status.textContent = err.message || 'Something went wrong. Please try again.';
     } finally {
-      this.#setBusy(false);
+      // While the thank-you page loads, the button stays busy so nobody submits twice.
+      if (!leaving) this.#setBusy(false);
     }
   }
 
@@ -121,11 +135,11 @@ export class LeadFormController {
    * (repeated in eventData as leadUUID); eventData is the server's part
    * (resource link, campaign, form ids, UTMs) plus what was filled in: name, email,
    * phone and answers.
-   * Not awaited: the success screen never waits for it.
+   * Returns the sending, which the thank-you page waits for briefly.
    */
   #tellWebEngage(webengage, lead) {
-    if (!webengage?.url || !webengage.eventName) return;
-    this.transport.webengageEvent(webengage.url, {
+    if (!webengage?.url || !webengage.eventName) return Promise.resolve('skipped');
+    return this.transport.webengageEvent(webengage.url, {
       eventName: webengage.eventName,
       distinct_id: this.lead.leadUUID,
       email: lead.email,
@@ -286,14 +300,19 @@ export class LeadFormController {
    * the LP Management System's pages, keeping the UTM tags. That link opens the same page.
    */
   #showApplied() {
-    const ids = parseFormUrl(this.form.dataset.formUrl);
-    if (!ids || !this.showAddress) return;
-    const parts = [this.form.dataset.slug, ids.programId, ids.formId, ids.campaignId].filter((part) => part != null && part !== '');
+    if (!parseFormUrl(this.form.dataset.formUrl) || !this.showAddress) return;
     try {
-      this.showAddress(`${this.basePath}/${parts.join('/')}`);
+      this.showAddress(this.#appliedPath());
     } catch {
       // Changing the address is a nicety; the application is already in.
     }
+  }
+
+  /** /<campaign>/<programId>/<formId>/<campaignId?>, or just /<campaign> if the form link has no ids. */
+  #appliedPath() {
+    const ids = parseFormUrl(this.form.dataset.formUrl) ?? {};
+    const parts = [this.form.dataset.slug, ids.programId, ids.formId, ids.campaignId].filter((part) => part != null && part !== '');
+    return `${this.basePath}/${parts.join('/')}`;
   }
 
   /** @param {{ resources: Array<{label: string, url: string}>, whatsappUrl: string, redirectUrl?: string }} result */

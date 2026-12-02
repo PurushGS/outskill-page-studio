@@ -27,6 +27,8 @@ export function bootLeadFlow(config) {
       attribution,
       redirect: isPreview ? null : undefined, // the studio preview never leaves the page
       showAddress: isPreview ? null : undefined, // nor changes its address
+      // A live page opens the shared thank-you page, keeping the visit's UTM tags.
+      openThankYou: isPreview ? null : (path) => window.location.assign(path + window.location.search),
       basePath: config.apiBase || '',
     }).start();
   }

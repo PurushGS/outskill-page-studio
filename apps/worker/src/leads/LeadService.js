@@ -211,7 +211,7 @@ function cleanAnswer(body) {
  * the real invite. Such a link is treated as not set: no button, and the
  * thank-you screen does not send people to a broken invite.
  */
-function realLink(url) {
+export function realLink(url) {
   return url && !/REPLACE_WITH/i.test(url) ? url : '';
 }
 

@@ -35,6 +35,7 @@ import { GuideRest } from './components/showcase/GuideRest.js';
 export { Component } from './core/Component.js';
 export { ComponentRegistry } from './core/ComponentRegistry.js';
 export { PageRenderer } from './core/PageRenderer.js';
+export { ThankYouPage } from './ThankYouPage.js';
 export { PageValidator, SLUG_PATTERN } from './core/PageValidator.js';
 export { html, raw, escapeHtml, safeUrl, SafeHtml } from './core/html.js';
 export { Theme, DEFAULT_THEME, FONT_CHOICES, COLOR_TOKENS } from './theme/Theme.js';

@@ -22,9 +22,9 @@ export const QUESTION_FLOW = {
  * Builds the real Worker app with in-memory KV and a fake forms backend that
  * records every call it receives (and can be told to fail). With `token: null`
  * the Worker has no FORMS_API_TOKEN, i.e. applications are not connected.
- * `env` adds or overrides Worker settings.
+ * `env` adds or overrides Worker settings; `links` answers other addresses (url → () => Response).
  */
-export function createTestApp({ url = 'https://backend.test', token = 'backend-token', backendStatus = 200, completeBody = { leadUUID: 'x', easyInsights: {} }, webengageFailures = 0, env: extraEnv = {} } = {}) {
+export function createTestApp({ url = 'https://backend.test', token = 'backend-token', backendStatus = 200, completeBody = { leadUUID: 'x', easyInsights: {} }, webengageFailures = 0, links = {}, env: extraEnv = {} } = {}) {
   const env = {
     PAGES: new FakeKv(),
     FILES: new FakeR2(),
@@ -36,7 +36,10 @@ export function createTestApp({ url = 'https://backend.test', token = 'backend-t
   };
   const received = [];
   globalThis.fetch = async (url, init = {}) => {
-    const { pathname, searchParams } = new URL(url);
+    const { host, pathname, searchParams } = new URL(url);
+    // Publishing follows the page's WhatsApp link (WhatsAppLinkCheck); `links` answers those, and they aren't backend calls.
+    if (links[url]) return links[url]();
+    if (!url.startsWith(env.FORM_API_URL || 'https://backend.test') && host !== 'backend.test') return new Response('', { status: 404 });
     const call = { method: init.method, path: pathname, query: Object.fromEntries(searchParams), headers: init.headers, body: init.body ? JSON.parse(init.body) : undefined };
     received.push(call);
     if (pathname === '/leads/webengage/external') {
