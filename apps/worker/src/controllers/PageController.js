@@ -45,6 +45,11 @@ export class PageController {
     return htmlResponse(this.thankYou.render(next), { headers: { 'Cache-Control': 'public, max-age=60' } });
   };
 
+  #routingNotice() {
+    if (this.pageService.publisher) return { routingNotice: 'Cache refresh pending.' };
+    return this.pageService.slugSync ? { routingNotice: 'The campaign URL is registered. A new link may take a few seconds to become available.' } : {};
+  }
+
   list = async (request) => {
     const format = new URL(request.url).searchParams.get('format');
     const pages = await this.pages.list();
@@ -58,20 +63,20 @@ export class PageController {
   create = async (request) => {
     this.auth.assert(request);
     const page = await this.pageService.create(await readJson(request));
-    return json({ ok: true, url: `/${page.slug}`, page }, 201);
+    return json({ ok: true, ...this.#routingNotice(), url: `/${page.slug}`, page }, 201);
   };
 
   save = async (request, { slug }) => {
     this.auth.assert(request);
     const page = await this.pageService.update(slug, await readJson(request));
-    return json({ ok: true, url: `/${slug}`, page });
+    return json({ ok: true, ...this.#routingNotice(), url: `/${slug}`, page });
   };
 
   /** Publishes the page at the link made from its new campaign name; the old link keeps working. */
   rename = async (request, { slug }) => {
     this.auth.assert(request);
     const page = await this.pageService.rename(slug, await readJson(request));
-    return json({ ok: true, url: `/${page.slug}`, page, previousSlug: slug });
+    return json({ ok: true, ...this.#routingNotice(), url: `/${page.slug}`, page, previousSlug: slug });
   };
 
   unpublish = async (request, { slug }) => {

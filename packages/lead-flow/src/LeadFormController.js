@@ -310,6 +310,7 @@ export class LeadFormController {
 
   /** /<campaign>/<programId>/<formId>/<campaignId?>, or just /<campaign> if the form link has no ids. */
   #appliedPath() {
+    if (this.form.dataset.staticCampaign !== undefined) return `${this.basePath}/${this.form.dataset.slug}`;
     const ids = parseFormUrl(this.form.dataset.formUrl) ?? {};
     const parts = [this.form.dataset.slug, ids.programId, ids.formId, ids.campaignId].filter((part) => part != null && part !== '');
     return `${this.basePath}/${parts.join('/')}`;

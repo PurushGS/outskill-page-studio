@@ -1,3 +1,4 @@
+import { parsePhoneNumberFromString } from '../vendor/phone.js';
 import { DEFAULT_COUNTRY, findCountry } from './countries.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -17,12 +18,14 @@ export class LeadValidator {
     const errors = {};
     const name = clean(input.name);
     const email = clean(input.email).toLowerCase();
-    const country = findCountry(input.country) ?? findCountry(DEFAULT_COUNTRY);
-    const nationalNumber = toNationalNumber(input.phone, country.dial);
+    const country = findCountry(input.country || DEFAULT_COUNTRY);
+    const phone = country ? parsePhoneNumberFromString(String(input.phone ?? '').trim(), { defaultCountry: country.code, extract: false }) : undefined;
 
     if (name.length < 2) errors.name = 'Please enter your name';
     if (!EMAIL.test(email)) errors.email = 'Please enter a valid email address';
-    if (!country.pattern.test(nationalNumber)) errors.phone = `Please enter a valid ${country.name} WhatsApp number`;
+    if (!country || !phone?.isValid() || phone.ext || (country.code === 'IN' && phone.getType() !== 'MOBILE') || `+${phone.countryCallingCode}` !== country.dial) {
+      errors.phone = country ? `Please enter a valid ${country.name} WhatsApp number` : 'Please select a valid country code';
+    }
 
     if (Object.keys(errors).length) return { valid: false, errors, lead: null };
 
@@ -33,18 +36,11 @@ export class LeadValidator {
         name,
         email,
         country: country.code,
-        phone: `${country.dial}${nationalNumber}`,
+        phone: phone.number,
         whatsappOptIn: input.whatsappOptIn === true || input.whatsappOptIn === 'on',
       },
     };
   }
-}
-
-/** Accepts "98765 43210", "098765...", or an already-normalised "+919876543210". */
-function toNationalNumber(phone, dial) {
-  const raw = String(phone ?? '').trim();
-  const withoutDial = raw.startsWith(dial) ? raw.slice(dial.length) : raw;
-  return withoutDial.replace(/\D/g, '').replace(/^0+/, '');
 }
 
 function clean(value) {

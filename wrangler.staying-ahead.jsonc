@@ -5,13 +5,17 @@
   "main": "apps/worker/src/index.js",
   "compatibility_date": "2026-11-01",
   "observability": { "enabled": true },
-  "assets": { "directory": ".", "binding": "ASSETS", "run_worker_first": ["/apps/*", "/templates/*"] },
+  "assets": { "directory": ".", "binding": "ASSETS", "run_worker_first": true },
   "kv_namespaces": [{ "binding": "PAGES", "id": "c95271aaf0fe44888ddefc2daa1986e8" }],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "staying-ahead-page-files" }],
+  // STUDIO_PUBLISH_URL is configured on the Worker; preserve that private endpoint on deploy.
+  "keep_vars": true,
   "vars": {
+    "STAYING_AHEAD_PROXY_ENABLED": "true",
+    "STAYING_AHEAD_RESERVED_PATHS": "[\"assets\",\"business\",\"homepage\",\"india-job-market-visualizer\",\"logos\",\"resources\",\"api\",\"studio\",\"_studio\",\"_redirects\",\"robots\",\"sitemap\",\"index\",\"favicon\",\"manifest\",\"r\",\"files\",\"packages\"]",
     "DEFAULT_BRAND": "staying-ahead",
     "PUBLIC_BASE_URL": "https://outskill.live",
-    "STAYING_AHEAD_BASE_URL": "https://stayingahead.live"
+    "STAYING_AHEAD_BASE_URL": "https://stayingahead.com"
   },
   // Route the existing proxied domain through the Worker without replacing DNS records.
   "routes": [{ "pattern": "stayingahead.live/*", "zone_name": "stayingahead.live" }],

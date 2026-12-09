@@ -1,3 +1,4 @@
+import { CountrySearch } from './CountrySearch.js';
 import { LeadFormController } from './LeadFormController.js';
 import { HttpLeadTransport, PreviewLeadTransport } from './LeadTransport.js';
 import { NullTracker } from './tracking/Tracker.js';
@@ -19,6 +20,8 @@ export function bootLeadFlow(config) {
   tracker.track(TrackingEvents.PAGE_VIEWED, { slug: config.slug });
 
   for (const form of document.querySelectorAll('[data-lead-form]')) {
+    const countrySelect = form.querySelector('select[name="country"]');
+    if (countrySelect) new CountrySearch(countrySelect).start();
     new LeadFormController({
       form,
       successPanel: form.parentElement.querySelector('[data-lead-success]'),

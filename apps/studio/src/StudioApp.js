@@ -192,7 +192,7 @@ export class StudioApp {
       const oldSlug = this.store.page.slug;
       const newSlug = slugify(this.store.page.campaign?.name ?? '');
       const moving = !wasDraft && newSlug && newSlug !== oldSlug;
-      const { page } = wasDraft ? await this.api.createPage(this.store.page)
+      const { page, routingNotice } = wasDraft ? await this.api.createPage(this.store.page)
         : moving ? await this.api.renamePage(oldSlug, this.store.page)
         : await this.api.savePage(this.store.page);
       this.isUnpublished = false;
@@ -206,7 +206,7 @@ export class StudioApp {
       }
       const link = this.#pageLink(page.slug);
       const done = wasDraft ? 'New page is live' : moving ? `Published at the new link (the old one, /${oldSlug}, still opens it)` : wasUnpublished ? 'Page is live again' : 'Published';
-      this.#setStatus(`${done}! Page link:`, 'ok', link);
+      this.#setStatus(routingNotice ? `Published. ${routingNotice} Page link:` : `${done}! Page link:`, 'ok', link);
     } catch (err) {
       if (err.status === 401) this.ui.token.hidden = false;
       this.#setStatus(this.#describeError(err), 'error');
