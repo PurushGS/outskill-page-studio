@@ -19,11 +19,22 @@ export const RESERVED_SLUGS = new Set(['studio', 'api', 'apps', 'packages', 'tem
  */
 export class PageService {
   /** @param {{ pages, validator, whatsapp?: { wrongDestination(link: string): Promise<string> }, now? }} deps */
-  constructor({ pages, validator, whatsapp = { wrongDestination: async () => '' }, now = () => new Date() }) {
+  constructor({ pages, validator, whatsapp = { wrongDestination: async () => '' }, now = () => new Date(), reservedPaths = '[]', slugSync = null, publisher = null }) {
     this.pages = pages;
     this.validator = validator;
     this.whatsapp = whatsapp;
     this.now = now;
+    this.publisher = publisher;
+    this.slugSync = pages.brand === 'staying-ahead' ? slugSync : null;
+    this.reservedSlugs = new Set(RESERVED_SLUGS);
+    if (pages.brand === 'staying-ahead') {
+      const paths = JSON.parse(reservedPaths);
+      if (!Array.isArray(paths) || paths.some((path) => typeof path !== 'string')) throw new Error('Reserved paths must be a JSON array of strings');
+      for (const path of paths) {
+        const firstSegment = path.replace(/^\/+/, '').split('/')[0].toLowerCase();
+        if (firstSegment) this.reservedSlugs.add(firstSegment);
+      }
+    }
   }
 
   /** @param {object} draft  full page JSON from the studio; its slug is ignored */
@@ -52,7 +63,7 @@ export class PageService {
       throw new HttpError(409, `A page with the link /${to} already exists, so "${name}" can't be used. Use a different campaign name (e.g. add the month or channel).`);
     }
     const { unpublished, ...page } = { ...incoming, slug: to, campaign: { ...incoming.campaign, format: existing.campaign?.format, id: to } };
-    const saved = await this.#validateAndSave(page, { createdAt: existing.createdAt });
+    const saved = await this.#validateAndSave(page, { createdAt: existing.createdAt, aliases: [slug] });
     await this.pages.save({ slug, movedTo: to, updatedAt: this.now().toISOString() });
     return saved;
   }
@@ -61,6 +72,8 @@ export class PageService {
   async update(slug, incoming) {
     if (incoming.slug !== slug) throw new HttpError(400, `Slug in the URL ("${slug}") and body ("${incoming.slug}") differ`);
     const existing = await this.#current(slug);
+    if (this.pages.brand === 'staying-ahead') this.#linkFor(incoming);
+    if (this.pages.brand === 'staying-ahead' && this.reservedSlugs.has(slug)) throw new HttpError(409, 'This slug is reserved by the existing website');
     const { unpublished, ...page } = { ...incoming, campaign: { ...incoming.campaign, format: existing.campaign?.format, id: existing.campaign?.id || slug } };
     return this.#validateAndSave(page, { createdAt: existing.createdAt });
   }
@@ -69,6 +82,7 @@ export class PageService {
   async unpublish(slug) {
     const existing = await this.#current(slug);
     const page = { ...existing, unpublished: true, updatedAt: this.now().toISOString() };
+    await this.publisher?.unpublish(slug);
     await this.pages.save(page);
     return page;
   }
@@ -83,17 +97,20 @@ export class PageService {
   /** The page link a campaign name makes, refusing names that make none or that take the site's own paths. */
   #linkFor(page) {
     const name = String(page.campaign?.name ?? '').trim();
+    if (this.pages.brand === 'staying-ahead' && (name.includes('.') || String(page.slug || '').includes('.'))) {
+      throw new HttpError(422, 'Campaign names and slugs cannot contain a dot');
+    }
     const slug = slugify(name);
     if (name && !slug) {
       throw new HttpError(422, 'Page is not valid', ['Campaign name needs some English letters or numbers: the page link is made from them']);
     }
-    if (RESERVED_SLUGS.has(slug)) {
+    if (this.reservedSlugs.has(slug)) {
       throw new HttpError(409, `"${name}" would make the link /${slug}, which the site itself uses. Use a more specific campaign name.`);
     }
     return { name, slug };
   }
 
-  async #validateAndSave(page, { createdAt }) {
+  async #validateAndSave(page, { createdAt, aliases = [] }) {
     if (page.brand && page.brand !== this.pages.brand) throw new HttpError(422, 'Page belongs to a different brand');
     page = { ...page, brand: this.pages.brand };
     const errors = this.validator.validate(page);
@@ -104,6 +121,10 @@ export class PageService {
       throw new HttpError(422, 'Page is not valid', [`The WhatsApp community link opens ${elsewhere}, not WhatsApp. People are sent there after they apply, so paste the community's invite link (https://chat.whatsapp.com/…) or leave it empty`]);
     }
     const saved = { ...page, createdAt: createdAt ?? this.now().toISOString(), updatedAt: this.now().toISOString() };
+    // Register before persisting: a sync outage leaves the prior page/draft unchanged.
+    // If local storage fails afterwards, a harmless registered 404 can be repaired by retrying.
+    for (const slug of [...aliases, saved.slug]) await this.slugSync?.register(slug);
+    await this.publisher?.publish(saved, aliases);
     await this.pages.save(saved);
     return saved;
   }

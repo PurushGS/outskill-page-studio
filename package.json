@@ -11,9 +11,12 @@
     "deploy": "wrangler deploy",
     "setup": "node scripts/setup-cloudflare.js",
     "deploy:staying-ahead": "wrangler deploy --config wrangler.staying-ahead.jsonc",
-    "check:staying-ahead": "wrangler deploy --config wrangler.staying-ahead.jsonc --dry-run"
+    "check:staying-ahead": "wrangler deploy --config wrangler.staying-ahead.jsonc --dry-run",
+    "build:phone": "node scripts/build-phone-metadata.js"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
+    "libphonenumber-js": "1.13.18",
     "wrangler": "^4.40.0"
   }
 }

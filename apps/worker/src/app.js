@@ -1,3 +1,7 @@
+import { S3Publisher } from './pages/S3Publisher.js';
+import { brandCachePolicy } from './http/BrandCachePolicy.js';
+import { SlugSyncClient } from './pages/SlugSyncClient.js';
+import { stayingAheadOrigin } from './http/StayingAheadOrigin.js';
 import { BRANDS, findBrand } from '../../../packages/brands/src/brands.js';
 import { createDefaultRegistry, IconLibrary, PageRenderer, PageValidator, ThankYouPage } from '../../../packages/page-kit/src/index.js';
 import { templates } from '../../../templates/index.js';
@@ -23,14 +27,18 @@ export function createApp(env) {
   const brands = BRANDS.map((brand) => ({ ...brand, baseUrl: brand.id === 'outskill'
     ? env.PUBLIC_BASE_URL || brand.baseUrl : env.STAYING_AHEAD_BASE_URL || brand.baseUrl }));
   return { async handle(request) {
+    const origin = stayingAheadOrigin(request, env);
+    if (origin.response) return brandCachePolicy(origin.response, env.DEFAULT_BRAND);
+    request = origin.request;
     const url = new URL(request.url);
     const publicBrand = brands.find((brand) => new URL(brand.baseUrl).host === url.host);
     const brand = publicBrand || brands.find((entry) => entry.id === (request.headers.get('X-Studio-Brand') || env.DEFAULT_BRAND || 'outskill'));
-    if (!brand) return json({ error: 'Unknown brand' }, 400);
+    if (!brand) return brandCachePolicy(json({ error: 'Unknown brand' }, 400), env.DEFAULT_BRAND);
     const scopedEnv = { ...env, BRAND: brand.id,
       PUBLIC_BASE_URL: brand.id === 'outskill' ? env.PUBLIC_BASE_URL : brand.baseUrl,
       BRANDS: brands };
-    return createScopedApp(scopedEnv).handle(request);
+    const response = await createScopedApp(scopedEnv).handle(request);
+    return brandCachePolicy(response, env.DEFAULT_BRAND === 'staying-ahead' ? env.DEFAULT_BRAND : brand.id, url.pathname);
   } };
 }
 
@@ -40,12 +48,18 @@ function createScopedApp(env) {
   const auth = new StudioAuth(env.STUDIO_TOKEN);
   const pages = new PageRepository(env.PAGES, templates, env.BRAND);
 
+  const renderer = new PageRenderer({ registry, icons: new IconLibrary(), assetBase: basePath });
+  const thankYou = new ThankYouPage({ assetBase: basePath });
+  const publisher = env.BRAND === 'staying-ahead' && env.STUDIO_PUBLISH_URL ? new S3Publisher(env, renderer, thankYou) : null;
+
   const pageController = new PageController({
     pages,
-    pageService: new PageService({ pages, validator: new PageValidator(registry), whatsapp: new WhatsAppLinkCheck() }),
+    pageService: new PageService({ publisher, pages, validator: new PageValidator(registry), whatsapp: new WhatsAppLinkCheck(), reservedPaths: env.BRAND === 'staying-ahead' ? env.STAYING_AHEAD_RESERVED_PATHS : undefined,
+      slugSync: !publisher && env.BRAND === 'staying-ahead' && env.STAYING_AHEAD_SLUG_SYNC_ENABLED === 'true'
+        ? new SlugSyncClient({ baseUrl: env.STUDIO_SLUG_SYNC_URL, token: env.STUDIO_SLUG_SYNC_TOKEN }) : null }),
     // Pages load their CSS/JS and post applications under the public path, so they work behind outskill.com/<path>/.
-    renderer: new PageRenderer({ registry, icons: new IconLibrary(), assetBase: basePath }),
-    thankYou: new ThankYouPage({ assetBase: basePath }),
+    renderer,
+    thankYou,
     auth,
   });
   const forms = new FormsApiClient({ baseUrl: env.FORM_API_URL, token: env.FORMS_API_TOKEN });
@@ -86,9 +100,9 @@ function createScopedApp(env) {
       const url = new URL(request.url);
       const path = stripBasePath(url.pathname, basePath);
       // The public domain shows pages only; the studio and editing API stay on the app's own address.
-      if (isPublicHost(env, url) && !PUBLIC_PATHS.test(path)) return notFoundPage();
+      if ((isPublicHost(env, url) || url.hostname === 'stayingahead.live') && !PUBLIC_PATHS.test(path)) return notFoundPage();
       // Studio files run through the Worker (wrangler.jsonc run_worker_first) so the check above covers them too.
-      if (/^\/(apps|templates)\//.test(url.pathname)) return env.ASSETS.fetch(request);
+      if (/^\/(apps|templates|packages)\//.test(url.pathname)) return env.ASSETS.fetch(request);
       const match = router.match(request.method, path);
       if (!match) {
         // Files requested under the public path (e.g. /resources/packages/…css) come from the static assets.

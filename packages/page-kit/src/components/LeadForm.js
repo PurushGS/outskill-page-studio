@@ -133,14 +133,14 @@ export class LeadForm extends Component {
     const { slug, campaign = {} } = this.context.page;
     const form = parseFormUrl(campaign.formUrl);
     return html`<div class="pk-panel">
-        <form class="pk-form" id="application-form" data-lead-form data-slug="${slug}" data-form-url="${campaign.formUrl || ''}" data-form-id="${form?.formId ?? ''}" novalidate>
+        <form class="pk-form" id="application-form" data-lead-form ${this.context.page.staticCampaign ? 'data-static-campaign' : ''} data-slug="${slug}" data-form-url="${campaign.formUrl || ''}" data-form-id="${form?.formId ?? ''}" novalidate>
           ${p.formTitle ? html`<h3 class="pk-h3"${this.editable('formTitle')}>${p.formTitle}</h3>` : ''}
           ${this.#field('name', html`<input id="${this.id}-name" name="name" autocomplete="name" placeholder="Full name">`, 'Full name')}
           ${this.#field('email', html`<input id="${this.id}-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="Email address">`, 'Email address')}
           <div class="pk-field">
             <label class="pk-sr-only" for="${this.id}-phone">WhatsApp number</label>
             <div class="pk-phone">
-              <select name="country" aria-label="Country code">${COUNTRIES.map((c) => html`<option value="${c.code}"${c.code === DEFAULT_COUNTRY ? html` selected` : ''}>${c.code} ${c.dial}</option>`)}</select>
+              <select name="country" aria-label="Country code">${COUNTRIES.map((c) => html`<option value="${c.code}"${c.code === DEFAULT_COUNTRY ? html` selected` : ''}>${c.name} (${c.dial})</option>`)}</select>
               <input id="${this.id}-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="WhatsApp number">
             </div>
             <p class="pk-error" data-error-for="phone"></p>

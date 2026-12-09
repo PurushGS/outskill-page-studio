@@ -77,7 +77,7 @@ test('Staying Ahead: PDF upload → lead → answers → completion → separate
   assert.equal((await call('/api/leads/notify', { ...event, eventName: 'Lead Form Submitted' })).status, 400);
   const redirect = await call('/r/shared-campaign');
   assert.equal(redirect.status, 302);
-  const download = await app.handle(new Request(redirect.headers.get('Location')));
+  const download = await app.handle(new Request(new URL(redirect.headers.get('Location'), 'https://stayingahead.live')));
   assert.equal(download.headers.get('Content-Type'), 'application/pdf');
   assert.match(await download.text(), /Dummy QA resource/);
   assert.equal((await app.handle(new Request(`https://outskill.live/files/${file.key}`))).status, 404);
