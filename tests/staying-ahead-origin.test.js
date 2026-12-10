@@ -52,3 +52,14 @@ test('proxy mode fails closed when the origin secret is missing', async () => {
   const response = await createApp(env).handle(new Request('https://worker.test/any-page', { headers: proof }));
   assert.equal(response.status, 400);
 });
+
+test('authenticated Studio preview loads questions while the direct public API stays protected', async () => {
+  const { request } = createTestApp({ env: config });
+  const path = '/api/studio/forms/18707/questionflow';
+  assert.equal((await request('GET', path)).status, 401);
+  const preview = await request('GET', path, { headers: auth });
+  assert.equal(preview.status, 200);
+  assert.ok((await preview.json()).defaultStandardQuestion);
+  assert.equal((await request('GET', path, { headers: { ...auth, ...proof } })).status, 400);
+  assert.equal((await request('GET', '/api/forms/18707/questionflow')).status, 400);
+});
