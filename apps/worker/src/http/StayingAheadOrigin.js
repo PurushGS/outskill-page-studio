@@ -22,7 +22,7 @@ export function stayingAheadOrigin(request, env) {
     return { request: new Request(url, request) };
   }
   // The editor renders its preview locally. Public pages, forms and downloads require CloudFront proof.
-  const studioPath = /^\/(?:studio\/?|apps\/studio\/.*|packages\/.*|templates\/.*|api\/(?:config|pages(?:\/.*)?|templates\/[^/]+|files))$/;
+  const studioPath = /^\/(?:studio\/?|apps\/studio\/.*|packages\/.*|templates\/.*|api\/(?:studio\/forms\/\d+\/questionflow|config|pages(?:\/.*)?|templates\/[^/]+|files))$/;
   if (url.pathname !== '/' && !studioPath.test(url.pathname)) {
     return { response: json({ error: 'Public routes require the verified website origin' }, 400, { 'Cache-Control': 'no-store' }) };
   }

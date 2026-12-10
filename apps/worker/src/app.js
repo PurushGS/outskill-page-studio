@@ -77,6 +77,10 @@ function createScopedApp(env) {
     .post('/api/pages/:slug/unpublish', pageController.unpublish)
     .get('/api/templates/:slug', pageController.template)
     .get('/api/config', (request) => json({ publicBaseUrl: publicBaseUrl(env, request), brands: [...env.BRANDS].sort((a, b) => Number(b.id === env.DEFAULT_BRAND) - Number(a.id === env.DEFAULT_BRAND)), defaultBrand: env.DEFAULT_BRAND || 'outskill' }))
+    .get('/api/studio/forms/:formId(\\d+)/questionflow', (request, params) => {
+      auth.assert(request);
+      return leadController.questionFlow(request, params);
+    })
     .get('/api/forms/:formId/questionflow', leadController.questionFlow)
     .post('/api/leads', leadController.create)
     .post('/api/leads/response', leadController.saveResponse)

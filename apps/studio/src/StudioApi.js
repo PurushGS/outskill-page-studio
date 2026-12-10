@@ -48,7 +48,8 @@ export class StudioApi {
 
   /** The form's questions, as the page will show them. */
   getQuestionFlow(formId) {
-    return this.#request('GET', `/api/forms/${formId}/questionflow`);
+    const prefix = this.brand === 'staying-ahead' ? '/api/studio/forms' : '/api/forms';
+    return this.#request('GET', `${prefix}/${formId}/questionflow`);
   }
 
   getTemplate(slug) {
