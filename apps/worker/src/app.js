@@ -1,7 +1,7 @@
 import { S3Publisher } from './pages/S3Publisher.js';
 import { brandCachePolicy } from './http/BrandCachePolicy.js';
 import { SlugSyncClient } from './pages/SlugSyncClient.js';
-import { stayingAheadOrigin } from './http/StayingAheadOrigin.js';
+import { stayingAheadOrigin, VERIFIED_VIEWER_IP } from './http/StayingAheadOrigin.js';
 import { BRANDS, findBrand } from '../../../packages/brands/src/brands.js';
 import { createDefaultRegistry, IconLibrary, PageRenderer, PageValidator, ThankYouPage } from '../../../packages/page-kit/src/index.js';
 import { templates } from '../../../templates/index.js';
@@ -13,6 +13,7 @@ import { PageService } from './pages/PageService.js';
 import { WhatsAppLinkCheck } from './pages/WhatsAppLinkCheck.js';
 import { LeadService } from './leads/LeadService.js';
 import { FormsApiClient } from './leads/FormsApiClient.js';
+import { LeadRoutingClient } from './leads/LeadRoutingClient.js';
 import { PageController } from './controllers/PageController.js';
 import { LeadController } from './controllers/LeadController.js';
 import { FileController } from './controllers/FileController.js';
@@ -27,6 +28,12 @@ export function createApp(env) {
   const brands = BRANDS.map((brand) => ({ ...brand, baseUrl: brand.id === 'outskill'
     ? env.PUBLIC_BASE_URL || brand.baseUrl : env.STAYING_AHEAD_BASE_URL || brand.baseUrl }));
   return { async handle(request) {
+    // Only the origin check may say who the visitor is behind CloudFront: a header sent by a visitor is dropped.
+    if (request.headers.has(VERIFIED_VIEWER_IP)) {
+      const headers = new Headers(request.headers);
+      headers.delete(VERIFIED_VIEWER_IP);
+      request = new Request(request, { headers });
+    }
     const origin = stayingAheadOrigin(request, env);
     if (origin.response) return brandCachePolicy(origin.response, env.DEFAULT_BRAND);
     request = origin.request;
@@ -63,7 +70,8 @@ function createScopedApp(env) {
     auth,
   });
   const forms = new FormsApiClient({ baseUrl: env.FORM_API_URL, token: env.FORMS_API_TOKEN });
-  const leadService = new LeadService({ api: forms, pages, publicBaseUrl: env.PUBLIC_BASE_URL, brand: findBrand(env.BRAND) });
+  const routing = new LeadRoutingClient({ baseUrl: env.LEAD_ROUTING_URL });
+  const leadService = new LeadService({ api: forms, pages, publicBaseUrl: env.PUBLIC_BASE_URL, brand: findBrand(env.BRAND), routing });
   const leadController = new LeadController({ leadService });
   const fileController = new FileController({ files: new PdfStore(env.FILES, { brand: env.BRAND }), pages, auth, basePath });
 
@@ -82,6 +90,8 @@ function createScopedApp(env) {
       return leadController.questionFlow(request, params);
     })
     .get('/api/forms/:formId/questionflow', leadController.questionFlow)
+    .get('/api/forms/:formId/conditionalquestionflow', leadController.conditionalQuestions)
+    .get('/api/geo', leadController.geo)
     .post('/api/leads', leadController.create)
     .post('/api/leads/response', leadController.saveResponse)
     .post('/api/leads/complete', leadController.complete)
@@ -128,7 +138,7 @@ function createScopedApp(env) {
  * What the public domain serves: a page (/<campaign>, or /<campaign>/<programId>/<formId>/<campaignId?>), its thank-you page (the same + /thank-you), its CSS/JS,
  * the application form's calls, and the emailed PDF (/r/<campaign> and /files/…). Everything else there is "not found".
  */
-const PUBLIC_PATHS = /^\/(?:(?!studio\/?$)[a-z0-9-]+(?:\/\d+){0,3}(?:\/thank-you)?\/?|packages\/.+|files\/pdfs\/.+|r\/[a-z0-9-]+\/?|api\/forms\/[^/]+\/questionflow|api\/leads(?:\/response|\/complete|\/notify)?)$/;
+const PUBLIC_PATHS = /^\/(?:(?!studio\/?$)[a-z0-9-]+(?:\/\d+){0,3}(?:\/thank-you)?\/?|packages\/.+|files\/pdfs\/.+|r\/[a-z0-9-]+\/?|api\/forms\/[^/]+\/(?:questionflow|conditionalquestionflow)|api\/geo|api\/leads(?:\/response|\/complete|\/notify)?)$/;
 
 function isPublicHost(env, url) {
   return Boolean(env.PUBLIC_BASE_URL) && new URL(env.PUBLIC_BASE_URL).host === url.host;

@@ -10,14 +10,25 @@
  * WebEngage events go to POST /leads/webengage/external (no token needed). The
  * page sends them from the browser; webengageEvent() is the fallback when it can't.
  *
+ * Also used, the same as on the other sites:
+ *
+ *   GET   /forms/:formId/conditionalquestionflow?optionId[]=   the extra questions some answers bring
+ *   GET   /forms/form?programId=&form_id=                      the visitor's country and calling code (from their IP)
+ *   POST  /leads/validate                                      name / email / phone check (no side effects)
+ *
+ * Calls made for a visitor carry their IP as X-Client-IP. The backend finds the visitor's country from it
+ * (stored on the lead, used by the routing rules) and uses it for the ad-conversion events; without it
+ * it would see this Worker's address instead.
+ *
  * The address (FORM_API_URL) and the bearer token (FORMS_API_TOKEN) come from the
  * Worker's environment only; nothing is hardcoded or defaulted. They live only here, on the server.
  */
-/** An answer from the backend that was not a success (or no answer at all). */
+/** An answer from the backend that was not a success (or no answer at all). `data` is its JSON body, if it sent one. */
 export class FormsApiError extends Error {
-  constructor(message, status = 0) {
+  constructor(message, status = 0, data = {}) {
     super(message);
     this.status = status;
+    this.data = data;
   }
 }
 
@@ -43,17 +54,33 @@ export class FormsApiClient {
     return this.#call('GET', `/forms/${formId}/questionflow`);
   }
 
+  /** The extra questions the picked options bring (Founder, Student, "Coding"...). */
+  conditionalQuestions(formId, optionIds) {
+    const query = optionIds.map((id) => `optionId[]=${id}`).join('&');
+    return this.#call('GET', `/forms/${formId}/conditionalquestionflow?${query}`);
+  }
+
+  /** @returns {Promise<{ countryCode?: string, callingCode?: string }>} where the visitor (ip) is */
+  formGeo(programId, formId, ip = '') {
+    return this.#call('GET', `/forms/form?programId=${programId}&form_id=${formId}`, { ip });
+  }
+
+  /** Checks a sign-up without creating anything. Rejects with FormsApiError (status 422, data.errors) when it is not valid. */
+  validateLead(input) {
+    return this.#call('POST', '/leads/validate', { body: input });
+  }
+
   /** @returns {Promise<{ token: string }>} the lead's own token, sent back with its answers */
-  createLead(formId, lead) {
-    return this.#call('POST', `/leads?formId=${formId}`, { body: lead, auth: true });
+  createLead(formId, lead, { ip = '' } = {}) {
+    return this.#call('POST', `/leads?formId=${formId}`, { body: lead, auth: true, ip });
   }
 
-  saveResponse(formId, leadUUID, userToken, answer) {
-    return this.#call('POST', `/leads/form/responses?formId=${formId}&leadUUID=${encodeURIComponent(leadUUID)}`, { body: answer, auth: true, userToken });
+  saveResponse(formId, leadUUID, userToken, answer, { ip = '' } = {}) {
+    return this.#call('POST', `/leads/form/responses?formId=${formId}&leadUUID=${encodeURIComponent(leadUUID)}`, { body: answer, auth: true, userToken, ip });
   }
 
-  completeApplication(leadUUID, userToken) {
-    return this.#call('PATCH', `/leads/application/completed?leadUUID=${encodeURIComponent(leadUUID)}`, { auth: true, userToken });
+  completeApplication(leadUUID, userToken, { ip = '' } = {}) {
+    return this.#call('PATCH', `/leads/application/completed?leadUUID=${encodeURIComponent(leadUUID)}`, { auth: true, userToken, ip });
   }
 
   /** Where the browser sends custom WebEngage events (the backend matches the user by leadUUID). */
@@ -66,7 +93,7 @@ export class FormsApiClient {
     return this.#call('POST', '/leads/webengage/external', { body: event });
   }
 
-  async #call(method, path, { body, auth = false, userToken = '' } = {}) {
+  async #call(method, path, { body, auth = false, userToken = '', ip = '' } = {}) {
     let response;
     try {
       response = await this.fetch(`${this.baseUrl}${path}`, {
@@ -78,6 +105,7 @@ export class FormsApiClient {
           ...(body ? { 'Content-Type': 'application/json' } : {}),
           ...(auth ? { Authorization: `bearer ${this.token}` } : {}),
           ...(userToken ? { 'gs-forms-user-auth-token': userToken } : {}),
+          ...(ip ? { 'X-Client-IP': ip } : {}),
         },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(this.timeoutMs),
@@ -86,7 +114,7 @@ export class FormsApiClient {
       throw new FormsApiError(err.message || 'No answer from the forms backend');
     }
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new FormsApiError(data?.message || `Forms backend answered ${response.status}`, response.status);
+    if (!response.ok) throw new FormsApiError(data?.message || `Forms backend answered ${response.status}`, response.status, data);
     return data;
   }
 }

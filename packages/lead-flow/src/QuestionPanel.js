@@ -3,7 +3,8 @@ import { QuestionFlow } from './QuestionFlow.js';
 /**
  * Draws the form's questions into the host element and reports answers.
  * Choice questions become a select; everything else a text box. Picking an
- * option on the standard question swaps in that option's follow-up questions.
+ * option on the standard question swaps in that option's follow-up questions;
+ * some answers also bring extra questions (setExtra), shown after the follow-ups.
  */
 export class QuestionPanel {
   /**
@@ -18,6 +19,7 @@ export class QuestionPanel {
     this.flow = new QuestionFlow();
     this.values = new Map(); // questionId → picked optionId or typed text
     this.standardOptionId = null;
+    this.extra = []; // the extra questions the picked options bring
   }
 
   setFlow(flow) {
@@ -25,27 +27,45 @@ export class QuestionPanel {
     this.render();
   }
 
+  /** The option ids picked so far on the questions that can bring extra questions. */
+  conditionalOptionIds() {
+    return this.flow.conditionalOptionIds(this.standardOptionId, this.values);
+  }
+
+  /** Shows these extra questions (after the follow-ups); answers to questions that are gone are forgotten. */
+  setExtra(questions) {
+    if (questions.map((q) => q.id).join(',') === this.extra.map((q) => q.id).join(',')) return;
+    const kept = new Set(questions.map((q) => q.id));
+    for (const old of this.extra) if (!kept.has(old.id)) this.values.delete(old.id);
+    this.extra = questions;
+    this.render();
+  }
+
+  #visible() {
+    return this.flow.visible(this.standardOptionId, this.extra);
+  }
+
   /** Ids of every question currently shown, in order. */
   questionIds() {
-    return this.flow.visible(this.standardOptionId).map((question) => question.id);
+    return this.#visible().map((question) => question.id);
   }
 
   /** Payloads for every visible question that has an answer, in display order. */
   answers() {
-    return this.flow.visible(this.standardOptionId)
+    return this.#visible()
       .map((question) => QuestionFlow.answerFor(question, this.values.get(question.id)))
       .filter(Boolean);
   }
 
   /** Every visible answer as { snake_case_question_title: answer text }, for the WebEngage event. */
   fields() {
-    return Object.fromEntries(this.flow.visible(this.standardOptionId)
+    return Object.fromEntries(this.#visible()
       .map((question) => QuestionFlow.fieldFor(question, this.values.get(question.id)))
       .filter(Boolean));
   }
 
   render() {
-    this.host.replaceChildren(...this.flow.visible(this.standardOptionId).map((question) => this.#field(question)));
+    this.host.replaceChildren(...this.#visible().map((question) => this.#field(question)));
   }
 
   #field(question) {

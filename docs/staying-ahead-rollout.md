@@ -16,7 +16,8 @@ Use `wrangler.staying-ahead.jsonc` for the first live test: a separate Worker, K
 
 1. Confirm stayingahead.live is in the Cloudflare account and has no conflicting origin to replace.
 2. Provision the new config's KV/R2 resources (Wrangler can provision the missing KV ID). Record the generated ID in this config.
-3. Set STUDIO_TOKEN, FORM_API_URL and FORMS_API_TOKEN on the new Worker using secure secret input. Do not copy or print secrets into tickets or source.
+3. Set STUDIO_TOKEN, FORM_API_URL, FORMS_API_TOKEN and (for where finished leads go) LEAD_ROUTING_URL on the new Worker; the token and the studio password use secure secret input. Do not copy or print secrets into tickets or source.
+   - For the visitor's own address to reach the backend (country on the lead, ad-conversion events), the CloudFront origin request policy must forward the `CloudFront-Viewer-Address` header to the Worker origin. The Worker trusts it only on requests that passed the `X-Origin-Verify` check; without it, the backend sees CloudFront's address instead.
 4. Run `npm run check:staying-ahead`, then `npm run deploy:staying-ahead`.
 5. Open the new Worker's /studio using its sign-in link; select Staying Ahead. Create a QA-only campaign, use the Staying Ahead form (program 3472 / form 18707), upload a real dummy PDF, and publish.
 

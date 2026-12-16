@@ -4,6 +4,17 @@ import { QuestionFlow } from './QuestionFlow.js';
 import { QuestionPanel } from './QuestionPanel.js';
 import { TrackingEvents } from './tracking/TrackingEvents.js';
 
+/** Where the routed redirect is left for the thank-you page (client/thank-you.js reads and removes it). */
+export const NEXT_KEY = 'ps.next';
+
+function sessionStorageOrNull() {
+  try {
+    return globalThis.sessionStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Brings a page-kit application form to life, the same way the LP
  * Management System's forms work:
@@ -11,7 +22,11 @@ import { TrackingEvents } from './tracking/TrackingEvents.js';
  *   1. the form's questions are loaded and shown under the contact fields
  *   2. as soon as name, email and phone are valid, the lead is created in
  *      the background; answers are then sent one by one as they are given
- *      (so a visitor who leaves half way is still captured)
+ *      (so a visitor who leaves half way is still captured). If the email
+ *      or phone change later, the same leadUUID points to a new lead and the
+ *      answers given so far are sent to it again
+ *   The country starts as the visitor's own (the backend finds it from their IP),
+ *   and answers that bring extra questions (Founder, Student, "Coding") show them.
  *   3. the last unanswered question's answer is held back; Submit sends it
  *      as "fully submitted" and completes the application, then opens the
  *      thank-you page (/<campaign>/<programId>/<formId>/<campaignId?>/thank-you),
@@ -37,8 +52,9 @@ export class LeadFormController {
    * @param {(path: string) => void} [deps.showAddress]  how the address bar is changed after applying (null = never, e.g. preview)
    * @param {((path: string) => void)|null} [deps.openThankYou]  how the thank-you page is opened (null = show the success panel here instead)
    * @param {number} [deps.webengageWaitMs]  how long the thank-you page waits for the WebEngage event to leave
+   * @param {{ setItem(key: string, value: string): void }|null} [deps.storage]  where the routed redirect is left for the thank-you page (null = nowhere)
    */
-  constructor({ form, successPanel, transport, tracker, attribution, validator = new LeadValidator(), createDelayMs = 800, redirect = (url) => { window.location.href = url; }, redirectSeconds = 3, basePath = '', showAddress = (path) => { window.history.replaceState(window.history.state, '', path + window.location.search + window.location.hash); }, openThankYou = null, webengageWaitMs = 2000 }) {
+  constructor({ form, successPanel, transport, tracker, attribution, validator = new LeadValidator(), createDelayMs = 800, redirect = (url) => { window.location.href = url; }, redirectSeconds = 3, basePath = '', showAddress = (path) => { window.history.replaceState(window.history.state, '', path + window.location.search + window.location.hash); }, openThankYou = null, webengageWaitMs = 2000, storage = sessionStorageOrNull() }) {
     this.form = form;
     this.successPanel = successPanel;
     this.transport = transport;
@@ -52,18 +68,23 @@ export class LeadFormController {
     this.showAddress = showAddress;
     this.openThankYou = openThankYou;
     this.webengageWaitMs = webengageWaitMs;
+    this.storage = storage;
     this.submitButton = form.querySelector('[type="submit"]');
     this.status = form.querySelector('.pk-form__status');
     const host = form.querySelector('[data-questions]');
     this.questions = host ? new QuestionPanel({ host, onAnswer: (answer) => this.#answered(answer) }) : null;
 
-    this.lead = null; // { leadUUID, token } once created
+    this.lead = null; // { leadUUID, token, key } once created; key = the email and phone it was made for
     this.creating = null; // promise while the lead is being created
     this.queue = []; // answers waiting to be sent
     this.held = null; // the answer that completes the form: kept back until Submit
     this.submitted = new Set(); // questionIds already saved in the backend
     this.given = new Map(); // questionId → JSON of the last payload given for it
-    this.application = {}; // ids the backend returns with the first answer
+    this.latest = new Map(); // questionId → the last payload given for it (all sent again to a new lead)
+    this.extraKey = ''; // the option ids the extra questions were asked for
+    this.extraAsk = 0; // counts the asks, so a late answer to an old one is ignored
+    this.countryTouched = false; // the visitor chose a country themselves
+    this.settingCountry = false;
     this.flushing = null;
     this.timer = null;
   }
@@ -78,7 +99,11 @@ export class LeadFormController {
       this.#showError(event.target.name, '');
       this.#scheduleCreate();
     });
+    this.form.addEventListener('change', (event) => {
+      if (event.target?.name === 'country' && !this.settingCountry) this.countryTouched = true;
+    });
     this.#loadQuestions();
+    this.#loadGeo();
     return this;
   }
 
@@ -111,6 +136,7 @@ export class LeadFormController {
       if (this.openThankYou) {
         // The event has to leave before the page does (its relay fallback runs from here), but the visitor never waits long for it.
         await Promise.race([told, new Promise((resolve) => setTimeout(resolve, this.webengageWaitMs))]);
+        this.#rememberNext(result.redirectUrl);
         leaving = true;
         this.openThankYou(`${this.#appliedPath()}/thank-you`);
         return;
@@ -169,6 +195,46 @@ export class LeadFormController {
   }
 
   /**
+   * The country (and so the dial code) starts as the visitor's own: the backend finds it from their IP.
+   * Left alone if the visitor already chose a country or started typing their number.
+   */
+  async #loadGeo() {
+    const select = this.form.querySelector('select[name="country"]');
+    if (!select || !this.transport.geo) return;
+    try {
+      const code = String((await this.transport.geo())?.countryCode || '').toUpperCase();
+      if (!code || this.countryTouched || select.value === code || this.form.elements.phone?.value) return;
+      if (!Array.from(select.options).some((option) => option.value === code)) return;
+      this.settingCountry = true;
+      select.value = code;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      this.settingCountry = false;
+    } catch {
+      this.settingCountry = false; // the form keeps its default country
+    }
+  }
+
+  /** Asks for the extra questions the picked options bring (Founder, Student, "Coding"...) whenever those options change. */
+  async #refreshExtra() {
+    if (!this.questions) return;
+    const ids = this.questions.conditionalOptionIds();
+    const key = ids.join(',');
+    if (key === this.extraKey) return;
+    this.extraKey = key;
+    const ask = ++this.extraAsk;
+    if (!ids.length) {
+      this.questions.setExtra([]);
+      return;
+    }
+    try {
+      const list = await this.transport.conditionalQuestions(this.form.dataset.formId, ids);
+      if (ask === this.extraAsk) this.questions.setExtra(Array.isArray(list) ? list : []);
+    } catch {
+      // The form works without the extra questions.
+    }
+  }
+
+  /**
    * An answer is held back when, with it, every shown question is answered:
    * that one is sent on Submit as the completing answer. Every other answer
    * goes to the backend as soon as it is given.
@@ -177,6 +243,7 @@ export class LeadFormController {
     if (!answer) return;
     const id = answer.questionId;
     this.given.set(id, JSON.stringify(answer));
+    this.latest.set(id, answer);
 
     const answeredElsewhere = new Set([...this.submitted, ...this.queue.map((a) => a.questionId), ...(this.held ? [this.held.questionId] : [])]);
     answeredElsewhere.delete(id);
@@ -196,6 +263,7 @@ export class LeadFormController {
       this.queue.push(answer);
     }
     if (this.lead && this.queue.length) this.#flush();
+    this.#refreshExtra();
   }
 
   /** Anything answered but not yet queued (e.g. a text box Enter was pressed in) joins the queue. */
@@ -227,23 +295,29 @@ export class LeadFormController {
     return this.flushing;
   }
 
+  /**
+   * One answer. No row ids go with it: the backend finds the lead's row for each question itself,
+   * so a changed answer updates in place and can never overwrite another question's answer.
+   */
   async #sendAnswer(answer, isFullySubmitted) {
-    const data = await this.transport.saveResponse({
+    await this.transport.saveResponse({
       leadUUID: this.lead.leadUUID,
       userJwt: this.lead.token,
-      ...this.application,
       IsFullySubmitted: isFullySubmitted,
       ...answer,
     });
-    if (data.formsApplicationId != null) {
-      this.application = { formsApplicationId: data.formsApplicationId, ...(data.formsApplicationMetadataId != null ? { formsApplicationMetadataId: data.formsApplicationMetadataId } : {}) };
-    }
+  }
+
+  /** A new lead has none of the answers given so far: they all go to it again, except the one held back for Submit. */
+  #sendAgain() {
+    const shown = new Set(this.questions?.questionIds() ?? []);
+    this.submitted.clear();
+    this.queue = [...this.latest.values()].filter((answer) => shown.has(answer.questionId) && answer.questionId !== this.held?.questionId);
   }
 
   // ---------- the lead ----------
 
   #scheduleCreate() {
-    if (this.lead || this.creating) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       const input = this.#readForm();
@@ -251,21 +325,41 @@ export class LeadFormController {
     }, this.createDelayMs);
   }
 
-  /** Creates the lead once; later calls reuse it. */
+  /**
+   * Makes sure the leadUUID points to the lead for these details. The first time it creates the lead. If the email or
+   * phone change later, the same leadUUID is sent again and points to a new lead, which gets the answers given so far.
+   * Only one create runs at a time; a call that arrives meanwhile waits, then checks again.
+   */
   async #ensureLead(input) {
-    if (this.lead) return this.lead;
-    this.creating ??= this.transport.createLead({
+    const { valid, lead: clean } = this.validator.validate(input);
+    if (!valid) return this.lead;
+    const key = `${clean.email}|${clean.phone}`;
+    while (this.creating) await this.creating.catch(() => {});
+    if (this.lead?.key === key) return this.lead;
+    const previous = this.lead;
+    this.creating = this.transport.createLead({
       formUrl: this.form.dataset.formUrl,
       lead: input,
       attribution: this.attribution.collect(),
       visitorId: this.attribution.visitorId(),
       honeypot: new FormData(this.form).get('company_website') || '',
-    }).then((lead) => {
-      this.lead = lead;
+      ...(previous ? { leadUUID: previous.leadUUID } : {}),
+    }).then((created) => {
+      this.lead = { ...created, key };
+      if (previous) this.#sendAgain();
       if (this.queue.length) this.#flush();
-      return lead;
+      return this.lead;
     }).finally(() => { this.creating = null; });
     return this.creating;
+  }
+
+  /** The thank-you page counts down to the routing service's redirect, which only the server knows: it is left for that page. */
+  #rememberNext(url) {
+    try {
+      if (/^https?:\/\//i.test(url || '')) this.storage?.setItem(NEXT_KEY, JSON.stringify({ url, at: Date.now() }));
+    } catch {
+      // The thank-you page then uses the page's own next step.
+    }
   }
 
   #readForm() {

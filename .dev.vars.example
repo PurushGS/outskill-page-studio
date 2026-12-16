@@ -3,3 +3,6 @@ STUDIO_TOKEN=dev-token
 # The application backend, same values as the LP Management System's FORM_API_URL / FORMS_API_TOKEN.
 FORM_API_URL=
 FORMS_API_TOKEN=
+# The lead routing service: where a finished lead goes, picked from its answers and country (the same value as the LP Management System's LEAD_ROUTING_URL).
+# Optional: without it, the page's own Redirect URL is used.
+LEAD_ROUTING_URL=https://lead-routing-service.growthschool.io
