@@ -9,14 +9,19 @@ export const APPLICATION_EVENT = 'Lead Form Submitted';
 const ANSWER_TEXT_MAX = 1000;
 const EVENT_DATA_MAX = 10000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Sent with Staying Ahead leads: the backend then enrols the lead in the Staying Ahead community (Circle). */
+export const STAYING_AHEAD_SOURCE = 'stayingahead';
 
 /**
  * An application is three steps against the forms backend, the same as the
- * LP Management System:
+ * LP Management System and the Staying Ahead site:
  *
  *   createLead    name + email + phone + campaign + UTMs      → lead token
+ *                 (checked by the backend's own rules first; the same leadUUID sent again with a new
+ *                 email or phone points to a new lead; Staying Ahead leads carry source "stayingahead")
  *   saveResponse  one question's answer (the last one is sent with IsFullySubmitted)
- *   complete      marks the application done                  → what the success screen shows,
+ *   complete      marks the application done                  → what the success screen shows
+ *                 (the routing service's redirect first, else the page's own),
  *                 plus the WebEngage event (APPLICATION_EVENT) with the page's part filled in:
  *                 resource link, campaign, form ids and UTMs. The browser adds the form's
  *                 details and fires it at the backend's /leads/webengage/external itself,
@@ -24,6 +29,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  *
  * The page's Form URL decides which form and campaign everything goes to.
  * The browser never chooses the form: it is always read from the saved page.
+ *
+ * Every call made for a visitor takes `visitor` = { ip, country }: the IP goes to the backend (X-Client-IP)
+ * so it sees the visitor and not this Worker; `country` is Cloudflare's own guess, used only for the form's
+ * country when the backend cannot tell.
  */
 export class LeadService {
   /**
@@ -33,9 +42,11 @@ export class LeadService {
    * @param {() => string} [deps.newId]
    * @param {LeadValidator} [deps.validator]
    * @param {string} [deps.publicBaseUrl]  where pages are shared (PUBLIC_BASE_URL); else the request's own address
+   * @param {{ redirectFor(formId: number, leadUUID: string): Promise<string> }} [deps.routing]  the lead routing service
    */
-  constructor({ api, pages, newId = () => crypto.randomUUID(), validator = new LeadValidator(), publicBaseUrl = '', brand = { id: 'outskill', eventName: APPLICATION_EVENT } }) {
+  constructor({ api, pages, newId = () => crypto.randomUUID(), validator = new LeadValidator(), publicBaseUrl = '', brand = { id: 'outskill', eventName: APPLICATION_EVENT }, routing = { redirectFor: async () => '' } }) {
     this.api = api;
+    this.routing = routing;
     this.brand = brand;
     this.pages = pages;
     this.newId = newId;
@@ -51,20 +62,54 @@ export class LeadService {
     return this.#backend(() => this.api.questionFlow(id), 'Could not load the form questions');
   }
 
-  /** @param {{ formUrl: string, lead: object, attribution: object, honeypot: string }} submission */
-  async createLead(slug, submission) {
+  /** The extra questions the picked options bring (Founder, Student, "Coding"...). Public and read-only, like the form's questions. */
+  async conditionalQuestions(formId, optionIds) {
+    const id = Number(formId);
+    if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, 'Invalid form id');
+    const options = [...new Set((optionIds || []).map(Number))];
+    if (!options.length || options.length > 10 || !options.every((n) => Number.isInteger(n) && n > 0)) throw new HttpError(400, 'optionId[] must be 1 to 10 positive numbers');
+    if (!this.api.canRead) throw new HttpError(503, 'Form questions are not connected yet: FORM_API_URL is not set on the server');
+    return this.#backend(() => this.api.conditionalQuestions(id, options), 'Could not load the form questions');
+  }
+
+  /**
+   * Where the visitor is, for the form's country and dial code: the backend finds it from their IP (the same
+   * lookup that stores the country on their lead). Without an IP, or if the backend cannot answer, Cloudflare's
+   * country is used; with neither, nothing (the form keeps its default).
+   */
+  async geo(slug, visitor = {}) {
+    const { ids } = await this.#livePage(slug);
+    let countryCode = '';
+    if (visitor.ip && this.api.canRead) {
+      try {
+        const geo = await this.api.formGeo(ids.programId, ids.formId, visitor.ip);
+        countryCode = String(geo?.countryCode || '').toUpperCase();
+      } catch (err) {
+        console.error('Forms backend could not place the visitor', err.status ?? '', err.message);
+      }
+    }
+    if (!/^[A-Z]{2}$/.test(countryCode)) countryCode = /^[A-Za-z]{2}$/.test(visitor.country || '') ? visitor.country.toUpperCase() : '';
+    return { countryCode };
+  }
+
+  /**
+   * @param {{ formUrl: string, lead: object, attribution: object, honeypot: string, leadUUID?: string }} submission
+   *   `leadUUID` is the one this visitor already has: sent again with changed contact details, it points to the new lead
+   */
+  async createLead(slug, submission, visitor = {}) {
     const { page, ids } = await this.#livePage(slug);
     if (submission.formUrl !== page.campaign.formUrl) {
       // The page was republished with a different form since this visitor loaded it.
       throw new HttpError(409, 'This page was just updated. Please refresh and submit again.');
     }
-    const leadUUID = this.newId();
+    const leadUUID = UUID.test(String(submission.leadUUID ?? '')) ? submission.leadUUID : this.newId();
     // Bots fill the hidden field; they get the normal-looking answer but nothing is created.
     if (submission.honeypot) return { leadUUID, token: '' };
 
-    const { valid, errors, lead } = this.validator.validate(submission.lead);
+    const { valid, errors, lead: checked } = this.validator.validate(submission.lead);
     if (!valid) throw new HttpError(422, 'Please fix the highlighted fields', errors);
     this.#assertWritable();
+    const lead = await this.#backendValidation(checked);
 
     const utm = this.#utm(submission.attribution, page.slug);
     const created = await this.#backend(() => this.api.createLead(ids.formId, {
@@ -73,8 +118,9 @@ export class LeadService {
       phone: lead.phone,
       leadUUID,
       ...(ids.campaignId ? { campaign_id: ids.campaignId } : {}),
+      ...(this.brand.id === 'staying-ahead' ? { source: STAYING_AHEAD_SOURCE } : {}),
       ...utm,
-    }), 'We could not save your application just now. Please try again in a moment.');
+    }, { ip: visitor.ip }), 'We could not save your application just now. Please try again in a moment.');
     if (!created.token) {
       console.error('Forms backend created a lead without a token', ids.formId);
       throw new HttpError(503, 'We could not save your application just now. Please try again in a moment.');
@@ -83,26 +129,28 @@ export class LeadService {
   }
 
   /** One answer. `body` is the browser's answer payload; only known fields are forwarded. */
-  async saveResponse(slug, body) {
+  async saveResponse(slug, body, visitor = {}) {
     const { ids } = await this.#livePage(slug);
     if (!body.userJwt) return {}; // the bots' empty token: nothing was created, so nothing to save
     this.#assertWritable();
     const answer = cleanAnswer(body);
     if (!body.leadUUID || answer.questionId == null) throw new HttpError(400, 'Answer needs leadUUID and questionId');
-    const data = await this.#backend(() => this.api.saveResponse(ids.formId, body.leadUUID, body.userJwt, answer), 'We could not save your answer. Please try again.');
+    const data = await this.#backend(() => this.api.saveResponse(ids.formId, body.leadUUID, body.userJwt, answer, { ip: visitor.ip }), 'We could not save your answer. Please try again.');
     return { formsApplicationId: data.formsApplicationId ?? null, formsApplicationMetadataId: data.formsApplicationMetadataId ?? null };
   }
 
   /** Marks the application complete and returns what the success screen shows (the page's links and redirect). */
-  async complete(slug, body, origin = '') {
+  async complete(slug, body, origin = '', visitor = {}) {
     const { page, ids } = await this.#livePage(slug);
     // The redirect URL is set in the studio (Campaign tab); the backend's answer has none.
     const result = { resources: (page.integrations?.resources || []).filter((r) => r.url), whatsappUrl: realLink(page.integrations?.whatsappCommunityUrl), redirectUrl: page.campaign.redirectUrl || '' };
     if (!body.userJwt) return result;
     this.#assertWritable();
     if (!body.leadUUID) throw new HttpError(400, 'Body must include leadUUID');
-    await this.#backend(() => this.api.completeApplication(body.leadUUID, body.userJwt), 'We could not finish your application. Please try again.');
-    return { ...result, webengage: this.#webengageEvent(page, ids, body, origin) };
+    await this.#backend(() => this.api.completeApplication(body.leadUUID, body.userJwt, { ip: visitor.ip }), 'We could not finish your application. Please try again.');
+    // The routing service decides first (it reads the lead's saved answers and country); the page's own redirect is the fallback.
+    const routed = UUID.test(String(body.leadUUID)) ? await this.routing.redirectFor(ids.formId, body.leadUUID) : '';
+    return { ...result, ...(routed ? { redirectUrl: routed } : {}), webengage: this.#webengageEvent(page, ids, body, origin) };
   }
 
   /**
@@ -163,6 +211,21 @@ export class LeadService {
     return { page, ids };
   }
 
+  /**
+   * The backend's own checks (disposable and role-based emails, and so on), on top of ours.
+   * Only its explicit "not valid" answer (422) stops the sign-up; if it cannot be reached or answers
+   * anything else, the sign-up goes on with our own validated values.
+   */
+  async #backendValidation(lead) {
+    try {
+      const data = await this.api.validateLead({ name: lead.name, email: lead.email, phone: lead.phone, country: lead.country });
+      return { ...lead, ...(data?.normalized ?? {}) };
+    } catch (err) {
+      if (err.status === 422 && err.data?.errors && Object.keys(err.data.errors).length) throw new HttpError(422, 'Please fix the highlighted fields', err.data.errors);
+      return lead;
+    }
+  }
+
   #assertWritable() {
     if (!this.api.canWrite) throw new HttpError(503, 'Applications are not connected yet: FORM_API_URL and FORMS_API_TOKEN must be set on the server');
   }
@@ -193,15 +256,17 @@ export class LeadService {
 /** Only the fields the backend's response API takes, with sane sizes. */
 function cleanAnswer(body) {
   const text = (value) => String(value ?? '').slice(0, ANSWER_TEXT_MAX);
+  // Like the application form: custom questions are stored by their text (no option id), standard ones keep the option id.
+  // No row ids are forwarded: the backend finds the lead's row for each question itself, so a changed answer updates in place
+  // and one answer can never overwrite another question's row.
+  const custom = /^CUSTOM_/.test(String(body.questionType));
   return {
     questionId: body.questionId,
     formsQuestionIdentityId: body.formsQuestionIdentityId,
     questionType: body.questionType,
     questionCategory: body.questionCategory,
     responses: (Array.isArray(body.responses) ? body.responses : []).slice(0, 20).map(text),
-    ...(Array.isArray(body.optionIds) ? { optionIds: body.optionIds.slice(0, 20) } : {}),
-    ...(body.formsApplicationId != null ? { formsApplicationId: body.formsApplicationId } : {}),
-    ...(body.formsApplicationMetadataId != null ? { formsApplicationMetadataId: body.formsApplicationMetadataId } : {}),
+    ...(custom ? { optionIds: [] } : Array.isArray(body.optionIds) ? { optionIds: body.optionIds.slice(0, 20) } : {}),
     IsFullySubmitted: body.IsFullySubmitted === true,
   };
 }

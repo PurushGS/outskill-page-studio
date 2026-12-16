@@ -43,17 +43,46 @@ export class QuestionFlow {
     return out;
   }
 
-  /** Questions to show, in order, once `standardOptionId` is picked on the standard question (or null). */
-  visible(standardOptionId = null) {
-    const followUps = standardOptionId == null
-      ? []
-      : this.flow.find((block) => String(block.optionId) === String(standardOptionId))?.followUpQuestions || [];
-    const followUpIds = new Set(followUps.map((q) => q.id));
+  /**
+   * Questions to show, in order, once `standardOptionId` is picked on the standard question (or null).
+   * `extra` are the questions some answers bring on top (see conditionalOptionIds): shown after the follow-ups.
+   */
+  visible(standardOptionId = null, extra = []) {
+    const followUps = this.#followUps(standardOptionId);
+    const shown = new Set(followUps.map((q) => q.id));
+    const extras = [];
+    for (const question of extra) {
+      if (shown.has(question.id)) continue; // already shown (as a follow-up, or listed twice)
+      shown.add(question.id);
+      extras.push(question);
+    }
     return [
       ...(this.standard ? [this.standard] : []),
       ...followUps,
-      ...this.always.filter((q) => !followUpIds.has(q.id)),
+      ...extras,
+      ...this.always.filter((q) => !shown.has(q.id)),
     ];
+  }
+
+  #followUps(standardOptionId) {
+    return standardOptionId == null || standardOptionId === ''
+      ? []
+      : this.flow.find((block) => String(block.optionId) === String(standardOptionId))?.followUpQuestions || [];
+  }
+
+  /**
+   * The option ids picked on questions that can bring extra questions (Founder, Student, "Coding"...): the standard
+   * question and the follow-ups marked allowConditionality. They are what the backend's conditional-question call takes.
+   * `values` maps a question id to the picked option id.
+   */
+  conditionalOptionIds(standardOptionId, values = new Map()) {
+    const ids = [];
+    if (this.standard?.allowConditionality && standardOptionId != null && /^\d+$/.test(String(standardOptionId))) ids.push(Number(standardOptionId));
+    for (const question of this.#followUps(standardOptionId)) {
+      const picked = values.get(question.id);
+      if (question.allowConditionality && picked != null && /^\d+$/.test(String(picked))) ids.push(Number(picked));
+    }
+    return ids;
   }
 
   /**
@@ -81,7 +110,9 @@ export class QuestionFlow {
     };
     if (question.options?.length && (CHOICE_CATEGORIES.has(question.questionCategory) || question.isStandard)) {
       const option = question.options.find((o) => String(o.optionId) === String(value));
-      return option ? { ...base, responses: [option.title], optionIds: [option.optionId] } : null;
+      // Like the application form: custom questions are stored by their text (no option id), standard ones keep it.
+      const custom = /^CUSTOM_/.test(String(question.questionType));
+      return option ? { ...base, responses: [option.title], optionIds: custom ? [] : [option.optionId] } : null;
     }
     const text = String(value ?? '').trim();
     return text ? { ...base, responses: [text] } : null;

@@ -6,18 +6,21 @@ Campaign landing pages for every channel: YouTube, Instagram, X, LinkedIn, Faceb
 Post / video / bio link → https://<site>/<slug>?utm_source=…&utm_campaign=…&utm_content=<post>
                             ▼
    Page with inline form.  Form URL …/5122/24542/19240  =  program 5122 · form 24542 · campaign 19240
+                            │  GET /api/geo                        → the form starts with the visitor's country and dial code
                             │  GET /api/forms/24542/questionflow   → the form's questions are shown
+                            │  GET /api/forms/24542/conditionalquestionflow → the extra questions some answers bring
                             ▼
    Name + email + phone valid  →  POST /api/leads            →  lead created (form 24542, campaign 19240, utm_*)
+                                                               (a new email or phone later: the same leadUUID points to a new lead)
    each question answered      →  POST /api/leads/response   →  answer saved
    Submit                      →  last answer (fully submitted) + POST /api/leads/complete
                             ▼
-      Success screen: resource links + WhatsApp community
+      Thank-you page → the lead routing service's redirect, else the page's own Redirect URL, else the WhatsApp community
 ```
 
-The Worker calls the application backend (`FORM_API_URL`) for all of this (`apps/worker/src/leads/FormsApiClient.js`). The browser never talks to the backend directly and never chooses the form.
+The Worker calls the application backend (`FORM_API_URL`) for all of this (`apps/worker/src/leads/FormsApiClient.js`) and the lead routing service (`LEAD_ROUTING_URL`, `LeadRoutingClient.js`). The browser never talks to the backend directly and never chooses the form. Every call made for a visitor carries their IP to the backend (`X-Client-IP`, from Cloudflare's `CF-Connecting-IP`), so the backend sees the visitor and not this Worker.
 
-> **Setup needed:** the Worker needs the backend address and token from its environment: `FORM_API_URL` (a Worker variable) and `FORMS_API_TOKEN` (`npx wrangler secret put FORMS_API_TOKEN`); locally both go in `.dev.vars`. Without them, pages work but the form's questions and applications are refused with "not connected".
+> **Setup needed:** the Worker needs the backend address and token from its environment: `FORM_API_URL` (a Worker variable) and `FORMS_API_TOKEN` (`npx wrangler secret put FORMS_API_TOKEN`); locally both go in `.dev.vars`. Without them, pages work but the form's questions and applications are refused with "not connected". Also set `LEAD_ROUTING_URL` (a Worker variable, `https://lead-routing-service.growthschool.io`): without it, no one is routed and the page's own Redirect URL is used.
 
 ## For Ashutosh: making and changing pages
 
@@ -91,15 +94,20 @@ The same calls as the LP Management System, made by the Worker with the `FORMS_A
 
 | Step | Backend call | Sent |
 |---|---|---|
+| Country | `GET /forms/form?programId=&form_id=` | none; header `X-Client-IP`. Returns the visitor's `countryCode` and `callingCode` (found from their IP). Cloudflare's country is the fallback |
 | Questions | `GET /forms/:formId/questionflow` | none (read-only, public) |
-| Lead | `POST /leads?formId=` | `name`, `email`, `phone` (E.164), `leadUUID`, `campaign_id`, `utm_source/medium/content/term` and `utm_campaign` (= the page slug, plus `/<link's own>` if it has one). Returns the lead's token |
-| Answers | `POST /leads/form/responses?formId=&leadUUID=` | `questionId`, `responses`, `optionIds`, …, `IsFullySubmitted`; header `gs-forms-user-auth-token` |
+| Extra questions | `GET /forms/:formId/conditionalquestionflow?optionId[]=` | the option ids picked on the standard question and on follow-ups marked `allowConditionality` (Founder, Student, "Coding"). Read-only |
+| Check | `POST /leads/validate` | `name`, `email`, `phone`, `country`. The backend's own rules (disposable and role-based emails…). Only its explicit "not valid" (422) stops a sign-up; any other failure lets it through |
+| Lead | `POST /leads?formId=` | `name`, `email`, `phone` (E.164), `leadUUID`, `campaign_id`, `utm_source/medium/content/term` and `utm_campaign` (= the page slug, plus `/<link's own>` if it has one), `source: "stayingahead"` for the Staying Ahead brand only (the backend then enrols the lead in the community). Header `X-Client-IP`. Returns the lead's token |
+| Answers | `POST /leads/form/responses?formId=&leadUUID=` | `questionId`, `responses`, `optionIds` (none for custom questions), …, `IsFullySubmitted`; header `gs-forms-user-auth-token`. No row ids: the backend finds the lead's row for each question, so a changed answer updates in place |
 | Complete | `PATCH /leads/application/completed?leadUUID=` | none. Returns no redirect URL |
+| Redirect | `GET {LEAD_ROUTING_URL}/route-redirect?formId=&leadUUID=` | the routing service picks a rule from the lead's saved answers and country. Asked after the application is complete. Returns `redirectUrl` (null when no rule matches) |
 
-- The lead is created in the background as soon as name, email and phone are valid, and answers are sent one by one as they are given, so someone who leaves half way is still captured. The answer that completes the form (the one after which every shown question is answered) is held back, and Submit sends it with `IsFullySubmitted: true`, then completes the application. This is the same sequence as the LP Management System.
+- The lead is created in the background as soon as name, email and phone are valid, and answers are sent one by one as they are given, so someone who leaves half way is still captured. If the email or phone change afterwards, the browser sends the same `leadUUID` again: the backend points it to a new lead, and the answers given so far are sent to that one too. The answer that completes the form (the one after which every shown question is answered) is held back, and Submit sends it with `IsFullySubmitted: true`, then completes the application. This is the same sequence as the Staying Ahead site and the LP Management System.
+- Where the visitor goes next: the routing service's redirect first; if it has none (or is unreachable, or `LEAD_ROUTING_URL` is not set), the page's Redirect URL; else the WhatsApp community. The Worker asks the routing service after completing, and the form leaves the answer for the thank-you page in `sessionStorage` (`ps.next`, used once).
 - The form ID always comes from the saved page's Form URL, never from the browser. A visitor on a stale page (Form URL changed since they loaded it) is asked to refresh.
 - If the backend fails or `FORMS_API_TOKEN` is missing, the visitor sees "please try again" / "not connected", so nothing is lost silently.
-- Not sent: the "send updates to my WhatsApp" tick box, device, geo, first touch and click IDs. The backend has no fields for them (as far as the LP Management System's calls show).
+- Not sent: the "send updates to my WhatsApp" tick box, device, first touch and click IDs. The backend has no fields for them (as far as the LP Management System's calls show). The visitor's country is not sent either: the backend finds it from the IP.
 
 `utm_source/medium/content/term` are the visit's own values (the tracked link sets them); a visitor with none sends none. `utm_campaign` always starts with the page's slug (the page link). If the visitor's link has its own `utm_campaign`, it follows after a slash: `ai-jobs-nov-2026/example`. A link whose value is the slug itself (our tracked links) sends the slug once.
 

@@ -35,5 +35,7 @@
   //   FORM_API_URL     the backend address: a Worker variable (dashboard, or "vars" below) or `npx wrangler secret put FORM_API_URL`
   //   FORMS_API_TOKEN  `npx wrangler secret put FORMS_API_TOKEN`
   //   locally, both live in .dev.vars
+  // The lead routing service (picks where a finished lead goes). Optional; without it the page's own Redirect URL is used:
+  //   LEAD_ROUTING_URL  a Worker variable, e.g. https://lead-routing-service.growthschool.io
   // Secret (npx wrangler secret put STUDIO_TOKEN): the password for publishing from /studio.
 }

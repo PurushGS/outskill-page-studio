@@ -3,13 +3,17 @@
  * Worker decides which form and campaign it belongs to.
  *
  *   questionFlow(formId)   → the form's questions
- *   createLead(...)        → { leadUUID, token }
+ *   conditionalQuestions(formId, optionIds) → the extra questions those picked options bring
+ *   geo()                  → { countryCode } where the visitor is (the form's country and dial code)
+ *   createLead(...)        → { leadUUID, token } (the same leadUUID sent again points to a new lead for new details)
  *   saveResponse(...)      → { formsApplicationId, formsApplicationMetadataId }
  *   complete(...)          → { resources, whatsappUrl, redirectUrl, webengage? }
  *   webengageEvent(url, e) → sends the WebEngage event straight to the backend (never throws)
  */
 export class LeadTransport {
   async questionFlow(formId) {} // eslint-disable-line no-unused-vars
+  async conditionalQuestions(formId, optionIds) {} // eslint-disable-line no-unused-vars
+  async geo() {}
   async createLead(submission) {} // eslint-disable-line no-unused-vars
   async saveResponse(answer) {} // eslint-disable-line no-unused-vars
   async complete(lead) {} // eslint-disable-line no-unused-vars
@@ -27,6 +31,15 @@ export class HttpLeadTransport extends LeadTransport {
 
   questionFlow(formId) {
     return this.#request('GET', `/api/forms/${encodeURIComponent(formId)}/questionflow`);
+  }
+
+  conditionalQuestions(formId, optionIds) {
+    const query = optionIds.map((id) => `optionId[]=${encodeURIComponent(id)}`).join('&');
+    return this.#request('GET', `/api/forms/${encodeURIComponent(formId)}/conditionalquestionflow?${query}`);
+  }
+
+  geo() {
+    return this.#request('GET', `/api/geo?slug=${encodeURIComponent(this.slug)}`);
   }
 
   createLead(submission) {
