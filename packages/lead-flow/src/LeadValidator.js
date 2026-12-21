@@ -3,6 +3,8 @@ import { DEFAULT_COUNTRY, findCountry } from './countries.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const MAX_TEXT = 120;
+// Some Indian mobile prefixes overlap with landline area codes.
+const INDIA_MOBILE_TYPES = new Set(['MOBILE', 'FIXED_LINE_OR_MOBILE']);
 
 /**
  * Validates and normalises a sign-up. The same class runs in the browser
@@ -23,7 +25,9 @@ export class LeadValidator {
 
     if (name.length < 2) errors.name = 'Please enter your name';
     if (!EMAIL.test(email)) errors.email = 'Please enter a valid email address';
-    if (!country || !phone?.isValid() || phone.ext || (country.code === 'IN' && phone.getType() !== 'MOBILE') || `+${phone.countryCallingCode}` !== country.dial) {
+    if (!country || !phone?.isValid() || phone.ext ||
+        `+${phone.countryCallingCode}` !== country.dial ||
+        (country.code === 'IN' && !INDIA_MOBILE_TYPES.has(phone.getType()))) {
       errors.phone = country ? `Please enter a valid ${country.name} WhatsApp number` : 'Please select a valid country code';
     }
 
