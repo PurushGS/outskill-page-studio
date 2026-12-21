@@ -27,6 +27,15 @@ test('phone rules follow the chosen country; leading zero is tolerated', () => {
   assert.ok(!validator.validate({ ...validLead, country: 'AE', phone: '9876543210' }).valid);
 });
 
+test('India accepts overlapping mobile ranges but rejects fixed-line-only numbers', () => {
+  for (const phone of ['7717771234', '+91 7717771234', '07717771234']) {
+    const result = validator.validate({ ...validLead, country: 'IN', phone });
+    assert.equal(result.lead?.phone, '+917717771234');
+  }
+  const landline = validator.validate({ ...validLead, country: 'IN', phone: '01123456789' });
+  assert.match(landline.errors.phone, /India/);
+});
+
 test('validation is idempotent: a normalised lead validates again unchanged', () => {
   const first = validator.validate(validLead).lead;
   const second = validator.validate(first);
