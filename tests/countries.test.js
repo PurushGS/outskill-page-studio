@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { COUNTRIES } from '../packages/lead-flow/src/countries.js';
 import { LeadValidator } from '../packages/lead-flow/src/LeadValidator.js';
+import { parsePhoneNumberFromString } from '../packages/lead-flow/vendor/phone.js';
 import { createTestApp, auth, validLead } from './helpers/testApp.js';
 import { templates } from '../templates/index.js';
 
@@ -13,19 +14,29 @@ test('every supported country example normalizes and can be submitted again', as
   assert.equal(COUNTRIES.length, 245);
   assert.equal(new Set(COUNTRIES.map((country) => country.code)).size, 245);
   for (const country of COUNTRIES) {
-    const phone = `${country.dial}${examples[country.code]}`;
-    const result = validator.validate({ ...validLead, country: country.code, phone });
-    assert.ok(result.valid, `${country.code} ${phone}`);
-    assert.equal(result.lead.phone, phone);
-    assert.deepEqual(validator.validate(result.lead).lead, result.lead);
+    const national = examples[country.code];
+    const international = `${country.dial}${national}`;
+    const parsed = parsePhoneNumberFromString(international, country.code);
+    for (const phone of [national, international, parsed.formatNational(), parsed.formatInternational()]) {
+      const result = validator.validate({ ...validLead, country: country.code, phone });
+      assert.equal(result.lead?.phone, international, `${country.code} ${phone}`);
+      assert.deepEqual(validator.validate(result.lead).lead, result.lead);
+    }
   }
 });
 
-test('national trunk prefixes normalize correctly and significant Italian zero is preserved', () => {
+test('fixed-line-only numbers fail the WhatsApp check across countries', () => {
+  for (const [country, phone] of [['IT', '02 36618 300'], ['GB', '+44 20 7946 0018'], ['FR', '01 23 45 67 89']]) {
+    assert.equal(parsePhoneNumberFromString(phone, country).getType(), 'FIXED_LINE');
+    assert.match(validator.validate({ ...validLead, country, phone }).errors.phone, /WhatsApp/);
+  }
+});
+
+test('national mobile trunk prefixes normalize correctly', () => {
   for (const [country, phone, expected] of [
     ['DE', '01512 3456789', '+4915123456789'],
     ['FR', '06 12 34 56 78', '+33612345678'],
-    ['IT', '02 36618 300', '+390236618300'],
+    ['IT', '312 345 6789', '+393123456789'],
   ]) {
     const result = validator.validate({ ...validLead, country, phone });
     assert.ok(result.valid, country);
